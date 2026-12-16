@@ -51,6 +51,7 @@ func (j ScanLibrary) Failed(ctx context.Context, err error) error {
 type HashLibrary struct {
 	RunID     int64 `json:"run_id"`
 	LibraryID int64 `json:"library_id"`
+	All       bool  `json:"all,omitempty"`
 }
 
 func (HashLibrary) JobOptions() queue.Options { return retrying }
@@ -61,7 +62,11 @@ func (j HashLibrary) Handle(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err = library.HashPending(ctx, &lib, progress)
+		if j.All {
+			_, err = library.HashAll(ctx, &lib, progress)
+		} else {
+			_, err = library.HashPending(ctx, &lib, progress)
+		}
 
 		return err
 	})
@@ -74,17 +79,20 @@ func (j HashLibrary) Failed(ctx context.Context, err error) error {
 type MatchLibrary struct {
 	RunID     int64 `json:"run_id"`
 	LibraryID int64 `json:"library_id"`
+	All       bool  `json:"all,omitempty"`
 }
 
 func (MatchLibrary) JobOptions() queue.Options { return retrying }
 
 func (j MatchLibrary) Handle(ctx context.Context) error {
 	return runs.Track(ctx, j.RunID, func(ctx context.Context, progress library.Progress) error {
-		series, err := model.Query[models.Series]().
-			WhereEq("match_state", models.Unmatched).
+		query := model.Query[models.Series]().
 			WhereRaw("exists (select 1 from releases where releases.series_id = series.id and releases.library_id = ?)", j.LibraryID).
-			OrderBy("id").
-			Get(ctx)
+			OrderBy("id")
+		if !j.All {
+			query = query.WhereEq("match_state", models.Unmatched)
+		}
+		series, err := query.Get(ctx)
 		if err != nil {
 			return err
 		}
@@ -199,6 +207,16 @@ func (j RevertOrganize) Failed(ctx context.Context, err error) error {
 // errors are logged and only a run where every lookup failed is retried...
 func matchAll(ctx context.Context, series []models.Series, progress library.Progress) error {
 	registry := services.From(ctx).Metadata
+	var providers []metadata.Provider
+	for _, provider := range registry.All() {
+		_, enabled, err := metadata.Enabled(ctx, provider)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			providers = append(providers, provider)
+		}
+	}
 	failed := 0
 	var lastErr error
 
@@ -206,7 +224,7 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 		if err := progress(i, len(series), series[i].Title); err != nil {
 			return err
 		}
-		for _, provider := range registry.All() {
+		for _, provider := range providers {
 			if _, err := metadata.FindCandidates(ctx, provider, &series[i]); err != nil {
 				failed++
 				lastErr = err
@@ -220,7 +238,7 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 		}
 	}
 
-	if len(series) > 0 && failed >= len(series)*len(registry.All()) {
+	if len(series) > 0 && len(providers) > 0 && failed >= len(series)*len(providers) {
 		return fmt.Errorf("every metadata lookup failed: %w", lastErr)
 	}
 

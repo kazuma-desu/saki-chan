@@ -19,16 +19,26 @@ type Credentials struct {
 	Enabled  bool   `json:"enabled"`
 	APIKey   string `json:"api_key"`
 	ClearKey bool   `json:"clear_key"`
+	Mode     string `json:"mode"`
 }
 
 func (f *Credentials) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.APIKey, rule.Max(500)))
+	return validation.For(f, rule.Field(&f.APIKey, rule.Max(500)), rule.Field(&f.Mode, rule.In("", "enrichment", "matching")))
 }
 
 func Update(r *web.Request) *web.Response {
 	provider, err := services.From(r).Metadata.Get(r.PathValue("provider"))
 	if err != nil {
 		return web.Abort(http.StatusNotFound)
+	}
+	if provider.NSFW() {
+		settings, err := models.Settings(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !settings.NSFWEnabled {
+			return web.Invalid("enabled", "Enable NSFW features in Settings before configuring adult providers.")
+		}
 	}
 	form, err := r.Validate[Credentials]()
 	if err != nil {
@@ -40,6 +50,12 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	cred.Enabled = form.Enabled
+	if provider.ConfigurableRole() {
+		cred.Mode = form.Mode
+	}
+	if provider.EnrichmentOnly() {
+		cred.Mode = "enrichment"
+	}
 	switch {
 	case form.ClearKey:
 		cred.APIKey = nil

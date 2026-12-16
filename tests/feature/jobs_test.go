@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/db"
@@ -134,6 +135,79 @@ func TestScanNowStartsThePipelineOnce(t *testing.T) {
 
 	started.AssertStartedTimes[workflows.ScanPipeline](1)
 	client.Get("/jobs").AssertOK().AssertInertia("Jobs/Index").AssertProp("runs.total", 3)
+}
+
+func TestFullScanStartsSelectedActions(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	started := workflowtest.New(client)
+	lib := sampleLibrary(t, client)
+
+	client.From("/settings").Post(fmt.Sprintf("/libraries/%d/scans", lib.ID), map[string][]string{
+		"mode": {"full"}, "rehash": {"1"}, "metadata": {"1"},
+	}).AssertRedirect("/settings")
+
+	started.AssertStarted(func(p workflows.ScanPipeline) bool {
+		return p.LibraryID == lib.ID && p.RehashAll && p.MatchAll
+	})
+}
+
+func TestFullScanRequiresAnAction(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	started := workflowtest.New(client)
+	lib := sampleLibrary(t, client)
+
+	client.From("/settings").Post(fmt.Sprintf("/libraries/%d/scans", lib.ID), map[string][]string{
+		"mode": {"full"},
+	}).AssertInvalid("actions")
+
+	started.AssertNothingStarted()
+	client.AssertDatabaseCount("job_runs", 0)
+}
+
+func TestHashLibraryAllRehashesAReadyRelease(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	lib := sampleLibrary(t, client)
+	tests.Scan(t, client, &lib)
+	before := tests.Release(t, client, "Alpha/Alpha v02.cbz")
+	if before.HashedAt == nil {
+		t.Fatal("fixture release must already be hashed")
+	}
+	run, err := runs.Create(client.Context(), "hash", "Rehash", lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(2 * time.Minute)
+
+	client.Attempt(jobs.HashLibrary{RunID: run.ID, LibraryID: lib.ID, All: true}).AssertSucceeded()
+
+	after := tests.Release(t, client, before.Path)
+	if after.HashedAt == nil || !after.HashedAt.After(*before.HashedAt) {
+		t.Fatalf("hashed_at=%v, before=%v", after.HashedAt, before.HashedAt)
+	}
+	client.AssertDatabaseHas("job_runs", db.Values{"id": run.ID, "progress": 3, "status": models.RunSucceeded})
+}
+
+func TestMatchLibraryAllIncludesAnAlreadyMatchedSeries(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	httpclienttest.New(client).PreventStrayRequests().Respond("mangaupdates.test/v1/series/search", searchResults(
+		map[string]any{"series_id": 101, "title": "Paper Lanterns"},
+	))
+	series := seriesNamed(t, client, "Paper Lanterns")
+	if err := model.Update(client.Context(), &series, db.Values{
+		"match_state": models.Matched, "provider": "existing", "provider_id": "canonical",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := runs.Create(client.Context(), "match", "Requery", series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := tests.Release(t, client, "Paper Lanterns v01.cbz")
+
+	client.Attempt(jobs.MatchLibrary{RunID: run.ID, LibraryID: release.LibraryID, All: true}).AssertSucceeded()
+
+	client.AssertDatabaseHas("metadata_candidates", db.Values{"series_id": series.ID, "external_id": "101"})
+	client.AssertDatabaseHas("series", db.Values{"id": series.ID, "match_state": models.Matched, "provider": "existing", "provider_id": "canonical"})
 }
 
 func TestFailedRunsCanBeRetried(t *testing.T) {

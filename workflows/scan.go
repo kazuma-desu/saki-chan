@@ -24,6 +24,8 @@ type ScanPipeline struct {
 	ScanRunID  int64 `json:"scan_run_id"`
 	HashRunID  int64 `json:"hash_run_id"`
 	MatchRunID int64 `json:"match_run_id"`
+	RehashAll  bool  `json:"rehash_all,omitempty"`
+	MatchAll   bool  `json:"match_all,omitempty"`
 }
 
 func (p ScanPipeline) Handle(run *workflow.Run) error {
@@ -33,8 +35,8 @@ func (p ScanPipeline) Handle(run *workflow.Run) error {
 		work  func(context.Context) error
 	}{
 		{"scan", p.ScanRunID, jobs.ScanLibrary{RunID: p.ScanRunID, LibraryID: p.LibraryID}.Handle},
-		{"hash", p.HashRunID, jobs.HashLibrary{RunID: p.HashRunID, LibraryID: p.LibraryID}.Handle},
-		{"match", p.MatchRunID, jobs.MatchLibrary{RunID: p.MatchRunID, LibraryID: p.LibraryID}.Handle},
+		{"hash", p.HashRunID, jobs.HashLibrary{RunID: p.HashRunID, LibraryID: p.LibraryID, All: p.RehashAll}.Handle},
+		{"match", p.MatchRunID, jobs.MatchLibrary{RunID: p.MatchRunID, LibraryID: p.LibraryID, All: p.MatchAll}.Handle},
 	}
 
 	for i, step := range steps {
@@ -65,6 +67,14 @@ func (p ScanPipeline) Handle(run *workflow.Run) error {
 }
 
 func StartScan(ctx context.Context, lib *models.Library) (ScanPipeline, error) {
+	return startScan(ctx, lib, false, false)
+}
+
+func StartFullScan(ctx context.Context, lib *models.Library, rehash, match bool) (ScanPipeline, error) {
+	return startScan(ctx, lib, rehash, match)
+}
+
+func startScan(ctx context.Context, lib *models.Library, rehash, match bool) (ScanPipeline, error) {
 	var pipeline ScanPipeline
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		scan, err := runs.Create(ctx, "scan", "Scan "+lib.Name, lib.ID)
@@ -75,12 +85,12 @@ func StartScan(ctx context.Context, lib *models.Library) (ScanPipeline, error) {
 		if err != nil {
 			return err
 		}
-		match, err := runs.Create(ctx, "match", "Match metadata for "+lib.Name, lib.ID)
+		matchRun, err := runs.Create(ctx, "match", "Match metadata for "+lib.Name, lib.ID)
 		if err != nil {
 			return err
 		}
 
-		pipeline = ScanPipeline{LibraryID: lib.ID, ScanRunID: scan.ID, HashRunID: hash.ID, MatchRunID: match.ID}
+		pipeline = ScanPipeline{LibraryID: lib.ID, ScanRunID: scan.ID, HashRunID: hash.ID, MatchRunID: matchRun.ID, RehashAll: rehash, MatchAll: match}
 		if _, err := workflow.Start(ctx, pipeline); err != nil {
 			return fmt.Errorf("start scan pipeline: %w", err)
 		}

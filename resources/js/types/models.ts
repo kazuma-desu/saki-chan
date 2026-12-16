@@ -80,6 +80,7 @@ export interface Tag {
 }
 
 export interface MetadataCandidate {
+    enrichment_only?: boolean;
     id: number;
     series_id: number;
     provider: string;
@@ -183,6 +184,7 @@ export interface OrganizeMove {
 }
 
 export interface AppSettings {
+    nsfw_enabled: boolean;
     naming_template: string;
     default_scan_interval: number;
     auto_link: boolean;
@@ -190,6 +192,10 @@ export interface AppSettings {
 }
 
 export interface ProviderSummary {
+    nsfw: boolean;
+    enrichment_only: boolean;
+    configurable_role: boolean;
+    mode: 'enrichment' | 'matching' | null;
     name: string;
     label: string;
     needs_key: boolean;

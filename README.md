@@ -9,9 +9,9 @@ It's built with [Laravel for Go](https://laravel.com/go) (`go.laravel.com`), Pos
 
 ## What it does
 
-- **Libraries.** Register any number of folders. Saki reads folders of images and ZIP/CBZ archives, hashes them with SHA-256, and rescans on a schedule or on demand. Scanning never writes to your files.
+- **Libraries.** Register any number of folders. Saki reads folders of images and ZIP/CBZ archives, hashes them with SHA-256, and rescans on a schedule or on demand. Scanning never writes to your files. **Scan now** offers an incremental run or a full scan with optional rehashing of existing releases and metadata lookup for every series.
 - **Catalog.** Series, works (volumes, chapters, one-shots) and releases, with tags, creators, circles, languages, year and description. Names like `[Circle (Artist)] Title (2019) [English].cbz` and `Series v01`/`c012.5` are parsed automatically.
-- **Metadata.** MangaUpdates is built in. Lookups produce review candidates with a confidence score, and nothing is linked without your say-so unless you turn on auto-linking, which only takes a clear winner above your threshold.
+- **Metadata.** MangaUpdates is built in. Lookups produce review candidates with a confidence score, and nothing is linked without your say-so unless you turn on auto-linking, which only takes a clear winner above your threshold. The three highest-scoring candidates appear for each series. Optional adult sources are available after enabling NSFW features in Settings: MangaDex can match adult titles; nhentai enriches galleries by default, with an optional matching mode; E-Hentai enriches galleries when you supply a gallery URL. Adult enrichment adds tags and creators without replacing the existing canonical match.
 - **Reader.** Single-page and continuous modes, right-to-left support, keyboard and click navigation, lazy loading, bookmarks, and progress that is saved as you read. Pages stream straight from the folder or archive, and nothing is extracted to disk.
 - **Profiles.** Local personas for family members, each with their own progress, bookmarks, favorites and collections. They aren't separate logins.
 - **Duplicates.** Exact copies share a content hash. The same pages packed differently (a folder and a CBZ, say) share a pages hash. You can mark a preferred release or move one to quarantine, and quarantine can be undone. Permanent deletion only happens when you type the file name to confirm.
@@ -131,7 +131,9 @@ Run `go run . list` for everything.
 
 ## Metadata providers
 
-Providers implement the small `metadata.Provider` interface (`Search` and `Details`) and are registered in `services/services.go`. MangaUpdates is the only one built in. To add another, implement the interface in `metadata/` and pass it to `metadata.NewRegistry`. Settings, onboarding, matching and the review queue all read from the registry.
+Providers implement the small `metadata.Provider` interface (`Search` and `Details`) and are registered in `services/services.go`. MangaUpdates is available without an NSFW opt-in. The [nhentai v2](https://nhentai.net/api/v2/openapi.json) provider uses the documented `Authorization: Key ...` credential and the [MangaDex](https://api.mangadex.org/docs/) provider limits searches to adult content ratings. [E-Hentai's official API](https://ehwiki.org/wiki/API) requires a gallery ID and token from an existing URL, so it does not support plain-title searches. No provider downloads gallery media.
+
+`NHENTAI_URL`, `MANGADEX_URL` and `EHENTAI_URL` override the API endpoints for testing. `NHENTAI_URL` includes `/api/v2`; `EHENTAI_URL` points to the API endpoint. Tests always use fixtures rather than live provider calls.
 
 ## Tests
 
@@ -141,6 +143,14 @@ The tests need a PostgreSQL server where the configured user can create database
 go test -race ./...
 npm run types:check && npm run check && npm run build
 ```
+
+The integration and E2E suites additionally start isolated PostgreSQL containers using [Testcontainers](https://golang.testcontainers.org/):
+
+```shell
+go test ./tests/integration ./tests/e2e
+```
+
+They need Docker or a running Podman socket and never use the application's database. Set `TESTCONTAINERS_PROVIDER=podman` to choose Podman explicitly.
 
 ## License
 
