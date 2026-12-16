@@ -9,7 +9,7 @@ It's built with [Laravel for Go](https://laravel.com/go) (`go.laravel.com`), Pos
 
 ## What it does
 
-- **Libraries.** Register any number of folders. Saki reads folders of images and ZIP/CBZ archives, hashes them with SHA-256, and rescans on a schedule or on demand. Scanning never writes to your files.
+- **Libraries.** Register any number of folders. Saki reads folders of images and ZIP/CBZ archives, hashes them with SHA-256, and rescans on a schedule or on demand. Scanning never writes to your files. **Scan now** offers an incremental run or a full scan with optional rehashing of existing releases and metadata lookup for every series.
 - **Catalog.** Series, works (volumes, chapters, one-shots) and releases, with tags, creators, circles, languages, year and description. Names like `[Circle (Artist)] Title (2019) [English].cbz` and `Series v01`/`c012.5` are parsed automatically.
 - **Metadata.** MangaUpdates is built in. Lookups produce review candidates with a confidence score, and nothing is linked without your say-so unless you turn on auto-linking, which only takes a clear winner above your threshold. The three highest-scoring candidates appear for each series. Optional adult sources are available after enabling NSFW features in Settings: MangaDex can match adult titles; nhentai enriches galleries by default, with an optional matching mode; E-Hentai enriches galleries when you supply a gallery URL. Adult enrichment adds tags and creators without replacing the existing canonical match.
 - **Reader.** Single-page and continuous modes, right-to-left support, keyboard and click navigation, lazy loading, bookmarks, and progress that is saved as you read. Pages stream straight from the folder or archive, and nothing is extracted to disk.

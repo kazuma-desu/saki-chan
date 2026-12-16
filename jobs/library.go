@@ -51,6 +51,7 @@ func (j ScanLibrary) Failed(ctx context.Context, err error) error {
 type HashLibrary struct {
 	RunID     int64 `json:"run_id"`
 	LibraryID int64 `json:"library_id"`
+	All       bool  `json:"all,omitempty"`
 }
 
 func (HashLibrary) JobOptions() queue.Options { return retrying }
@@ -61,7 +62,11 @@ func (j HashLibrary) Handle(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err = library.HashPending(ctx, &lib, progress)
+		if j.All {
+			_, err = library.HashAll(ctx, &lib, progress)
+		} else {
+			_, err = library.HashPending(ctx, &lib, progress)
+		}
 
 		return err
 	})
@@ -74,17 +79,20 @@ func (j HashLibrary) Failed(ctx context.Context, err error) error {
 type MatchLibrary struct {
 	RunID     int64 `json:"run_id"`
 	LibraryID int64 `json:"library_id"`
+	All       bool  `json:"all,omitempty"`
 }
 
 func (MatchLibrary) JobOptions() queue.Options { return retrying }
 
 func (j MatchLibrary) Handle(ctx context.Context) error {
 	return runs.Track(ctx, j.RunID, func(ctx context.Context, progress library.Progress) error {
-		series, err := model.Query[models.Series]().
-			WhereEq("match_state", models.Unmatched).
+		query := model.Query[models.Series]().
 			WhereRaw("exists (select 1 from releases where releases.series_id = series.id and releases.library_id = ?)", j.LibraryID).
-			OrderBy("id").
-			Get(ctx)
+			OrderBy("id")
+		if !j.All {
+			query = query.WhereEq("match_state", models.Unmatched)
+		}
+		series, err := query.Get(ctx)
 		if err != nil {
 			return err
 		}
