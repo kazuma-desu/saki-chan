@@ -33,11 +33,16 @@ type Provider interface {
 	Name() string
 	Label() string
 	NeedsKey() bool
+	NSFW() bool
+	EnrichmentOnly() bool
+	ConfigurableRole() bool
 	Search(ctx context.Context, apiKey, query string) ([]Candidate, error)
 	Details(ctx context.Context, apiKey, externalID string) (Details, error)
 }
 
 var ErrUnknownProvider = errors.New("unknown metadata provider")
+
+var ErrProviderDisabled = errors.New("metadata provider is disabled")
 
 type Registry struct {
 	providers []Provider

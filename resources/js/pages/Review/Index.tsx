@@ -35,6 +35,10 @@ function Candidate({ candidate, best }: { candidate: MetadataCandidate; best: bo
                 <h3 className="text-lg font-semibold wrap-anywhere">{candidate.title}</h3>
                 {candidate.year && <span className="text-muted tabular-nums">{candidate.year}</span>}
                 {type && <Badge>{type}</Badge>}
+                <span className="text-xs text-muted">
+                    {candidate.provider}
+                    {candidate.enrichment_only ? ' - Enrichment only' : ''}
+                </span>
             </div>
 
             <div className="flex max-w-sm items-center gap-3">
@@ -69,7 +73,7 @@ function Candidate({ candidate, best }: { candidate: MetadataCandidate; best: bo
                     href={`/candidates/${candidate.id}/acceptance`}
                     aria-label={`Accept ${candidate.title}`}
                 >
-                    Accept
+                    {candidate.enrichment_only ? 'Apply enrichment' : 'Accept'}
                 </ActionButton>
                 <ActionButton
                     variant="ghost"
@@ -106,7 +110,7 @@ export default function Index({ groups, unmatched }: Props) {
         <>
             <PageHeader
                 title="Review"
-                description="Matches Saki was not sure about. Nothing is linked to a series until you accept it."
+                description="The three highest-confidence matches per series. Review the title and source before accepting; a high score is not proof of identity."
             />
 
             {groups.length === 0 && unmatched.length === 0 && (

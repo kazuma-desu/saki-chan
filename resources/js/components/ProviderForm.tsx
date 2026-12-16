@@ -26,6 +26,31 @@ export function ProviderSettings({ providers, heading: Heading = 'h3' }: Provide
                     {({ errors, processing }) => (
                         <>
                             <Heading className="text-lg font-semibold">{provider.label}</Heading>
+                            {provider.enrichment_only && (
+                                <p className="measure text-muted">
+                                    Gallery enrichment only. Accepted metadata adds tags and creators and fills missing
+                                    details without replacing the series identity. Never linked automatically.
+                                </p>
+                            )}
+                            {provider.configurable_role && (
+                                <Field
+                                    label="Metadata role"
+                                    error={errors.mode}
+                                    hint="Changing this does not rewrite existing matches. Use for matching is not recommended: gallery titles are release-specific and uploads are not publication dates."
+                                >
+                                    {(control) => (
+                                        <select
+                                            {...control}
+                                            name="mode"
+                                            defaultValue={provider.mode ?? 'enrichment'}
+                                            className={inputClass}
+                                        >
+                                            <option value="enrichment">Enrichment only (recommended)</option>
+                                            <option value="matching">Use for matching (not recommended)</option>
+                                        </select>
+                                    )}
+                                </Field>
+                            )}
                             <Checkbox
                                 name="enabled"
                                 defaultChecked={provider.enabled}
@@ -57,7 +82,7 @@ export function ProviderSettings({ providers, heading: Heading = 'h3' }: Provide
                                 </>
                             ) : (
                                 <p className="measure text-muted">
-                                    {provider.label} is a public API, so it needs no key.
+                                    No API key is required. Availability depends on the provider.
                                 </p>
                             )}
                             <div>

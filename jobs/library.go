@@ -199,6 +199,16 @@ func (j RevertOrganize) Failed(ctx context.Context, err error) error {
 // errors are logged and only a run where every lookup failed is retried...
 func matchAll(ctx context.Context, series []models.Series, progress library.Progress) error {
 	registry := services.From(ctx).Metadata
+	var providers []metadata.Provider
+	for _, provider := range registry.All() {
+		_, enabled, err := metadata.Enabled(ctx, provider)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			providers = append(providers, provider)
+		}
+	}
 	failed := 0
 	var lastErr error
 
@@ -206,7 +216,7 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 		if err := progress(i, len(series), series[i].Title); err != nil {
 			return err
 		}
-		for _, provider := range registry.All() {
+		for _, provider := range providers {
 			if _, err := metadata.FindCandidates(ctx, provider, &series[i]); err != nil {
 				failed++
 				lastErr = err
@@ -220,7 +230,7 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 		}
 	}
 
-	if len(series) > 0 && failed >= len(series)*len(registry.All()) {
+	if len(series) > 0 && len(providers) > 0 && failed >= len(series)*len(providers) {
 		return fmt.Errorf("every metadata lookup failed: %w", lastErr)
 	}
 

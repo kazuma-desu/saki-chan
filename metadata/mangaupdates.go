@@ -16,9 +16,12 @@ type MangaUpdates struct {
 	BaseURL string
 }
 
-func (MangaUpdates) Name() string   { return "mangaupdates" }
-func (MangaUpdates) Label() string  { return "MangaUpdates" }
-func (MangaUpdates) NeedsKey() bool { return false }
+func (MangaUpdates) Name() string           { return "mangaupdates" }
+func (MangaUpdates) Label() string          { return "MangaUpdates" }
+func (MangaUpdates) NeedsKey() bool         { return false }
+func (MangaUpdates) NSFW() bool             { return false }
+func (MangaUpdates) EnrichmentOnly() bool   { return false }
+func (MangaUpdates) ConfigurableRole() bool { return false }
 
 type muImage struct {
 	URL struct {

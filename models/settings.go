@@ -17,6 +17,7 @@ type AppSettings struct {
 	DefaultScanInterval int        `json:"default_scan_interval" db:",default"`
 	AutoLink            bool       `json:"auto_link" db:",default"`
 	AutoLinkThreshold   float64    `json:"auto_link_threshold" db:",default"`
+	NSFWEnabled         bool       `json:"nsfw_enabled" db:",default"`
 	CreatedAt           time.Time  `json:"created_at"`
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
@@ -40,6 +41,7 @@ type ProviderCredential struct {
 	ID        int64                    `json:"id"`
 	Provider  string                   `json:"provider"`
 	Enabled   bool                     `json:"enabled" db:",default"`
+	Mode      string                   `json:"mode" db:",default"`
 	APIKey    *crypt.Encrypted[string] `json:"-"`
 	CreatedAt time.Time                `json:"created_at"`
 	UpdatedAt time.Time                `json:"updated_at"`
