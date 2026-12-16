@@ -147,7 +147,7 @@ func (j AcceptCandidate) Handle(ctx context.Context) error {
 		if err != nil {
 			return queue.Fail(err)
 		}
-		if err := metadata.Accept(ctx, provider, &candidate); err != nil {
+		if err := metadata.Accept(ctx, provider, &candidate, services.From(ctx).Metadata); err != nil {
 			return err
 		}
 
@@ -225,7 +225,7 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 			return err
 		}
 		for _, provider := range providers {
-			if _, err := metadata.FindCandidates(ctx, provider, &series[i]); err != nil {
+			if _, err := metadata.FindCandidates(ctx, provider, &series[i], registry); err != nil {
 				failed++
 				lastErr = err
 				slog.WarnContext(ctx, "Metadata lookup failed.", "series", series[i].ID, "provider", provider.Name(), "error", err)

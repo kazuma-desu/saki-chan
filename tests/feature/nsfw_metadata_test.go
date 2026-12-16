@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/model"
 
 	"app/metadata"
@@ -71,6 +72,73 @@ func TestAdultMetadataIsGatedBeforeAnyProviderRequest(t *testing.T) {
 		AssertProp("providers.0.name", "mangaupdates").AssertPropMissing("providers.1")
 	client.From("/settings").Put("/providers/adult-test", nil).AssertInvalid("enabled")
 	client.AssertDatabaseHas("metadata_candidates", db.Values{"id": candidate.ID, "status": "pending"})
+}
+
+func TestAcceptedEnrichmentStaysAcceptedAfterAnotherLookup(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	settings, err := models.Settings(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(client.Context(), &settings, db.Values{"nsfw_enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	series := seriesNamed(t, client, "Paper Lanterns")
+	provider := &adultProvider{}
+	candidate := models.MetadataCandidate{
+		SeriesID: series.ID, Provider: provider.Name(), ExternalID: "1", Title: series.Title,
+		Confidence: 1, Status: models.CandidateAccepted,
+	}
+	if err := model.Create(client.Context(), &candidate); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := metadata.FindCandidates(client.Context(), provider, &series)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].ID != candidate.ID {
+		t.Fatalf("candidates=%v", found)
+	}
+	client.AssertDatabaseHas("metadata_candidates", db.Values{"id": candidate.ID, "status": models.CandidateAccepted})
+}
+
+func TestAcceptingAMatchDoesNotRejectPendingEnrichment(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	settings, err := models.Settings(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(client.Context(), &settings, db.Values{"nsfw_enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	primary := metadata.MangaUpdates{BaseURL: "https://mangaupdates.test/v1"}
+	httpclienttest.New(client).PreventStrayRequests().Respond("mangaupdates.test/v1/series/101", httpclienttest.JSON(
+		map[string]any{"series_id": 101, "title": "Paper Lanterns"},
+	))
+	series := seriesNamed(t, client, "Paper Lanterns")
+	match := models.MetadataCandidate{
+		SeriesID: series.ID, Provider: primary.Name(), ExternalID: "101", Title: series.Title,
+		Confidence: 1, Status: models.CandidatePending,
+	}
+	enrichment := models.MetadataCandidate{
+		SeriesID: series.ID, Provider: "adult-test", ExternalID: "1", Title: series.Title,
+		Confidence: 0.9, Status: models.CandidatePending,
+	}
+	if err := model.Create(client.Context(), &match); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Create(client.Context(), &enrichment); err != nil {
+		t.Fatal(err)
+	}
+
+	err = metadata.Accept(client.Context(), primary, &match, metadata.NewRegistry(primary, &adultProvider{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.AssertDatabaseHas("metadata_candidates", db.Values{"id": match.ID, "status": models.CandidateAccepted})
+	client.AssertDatabaseHas("metadata_candidates", db.Values{"id": enrichment.ID, "status": models.CandidatePending})
 }
 
 func TestAdultEnrichmentNeverAutoLinksOrReplacesCanonicalMetadata(t *testing.T) {

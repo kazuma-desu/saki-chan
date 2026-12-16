@@ -70,20 +70,9 @@ func IsEnrichment(ctx context.Context, provider Provider) (bool, error) {
 	return role != "matching", err
 }
 
-func acceptedEnrichment(ctx context.Context, provider Provider, series models.Series) error {
-	enrich, err := IsEnrichment(ctx, provider)
-	if err != nil || !enrich {
-		return err
-	}
-	_, err = model.Query[models.MetadataCandidate]().
-		WhereEq("series_id", series.ID).WhereEq("provider", provider.Name()).
-		WhereEq("status", models.CandidateAccepted).Update(ctx, db.Values{"status": models.CandidatePending})
-	return err
-}
-
 // Uncertain matches only ever become review candidates; a series is linked
 // without a person only when auto-linking is on and one candidate clearly wins...
-func FindCandidates(ctx context.Context, provider Provider, series *models.Series) ([]models.MetadataCandidate, error) {
+func FindCandidates(ctx context.Context, provider Provider, series *models.Series, registries ...*Registry) ([]models.MetadataCandidate, error) {
 	key, enabled, err := Enabled(ctx, provider)
 	if err != nil || !enabled {
 		return nil, err
@@ -122,9 +111,6 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 	if err := settleState(ctx, series); err != nil {
 		return stored, err
 	}
-	if err := acceptedEnrichment(ctx, provider, *series); err != nil {
-		return stored, err
-	}
 
 	settings, err := models.Settings(ctx)
 	if err != nil {
@@ -135,13 +121,13 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 		return stored, err
 	}
 	if winner, ok := clearWinner(stored, settings); ok && !enrich && series.MatchState != models.Matched {
-		return stored, Accept(ctx, provider, &winner)
+		return stored, Accept(ctx, provider, &winner, registries...)
 	}
 
 	return stored, nil
 }
 
-func Accept(ctx context.Context, provider Provider, candidate *models.MetadataCandidate) error {
+func Accept(ctx context.Context, provider Provider, candidate *models.MetadataCandidate, registries ...*Registry) error {
 	key, enabled, err := Enabled(ctx, provider)
 	if err != nil {
 		return err
@@ -167,12 +153,37 @@ func Accept(ctx context.Context, provider Provider, candidate *models.MetadataCa
 			return err
 		}
 		if !enrich {
-			if _, err := model.Query[models.MetadataCandidate]().
+			registry := NewRegistry(provider)
+			if len(registries) > 0 {
+				registry = registries[0]
+			}
+			pending, err := model.Query[models.MetadataCandidate]().
 				WhereEq("series_id", series.ID).
 				WhereEq("status", models.CandidatePending).
 				WhereNe("id", candidate.ID).
-				Update(ctx, db.Values{"status": models.CandidateRejected}); err != nil {
+				Get(ctx)
+			if err != nil {
 				return err
+			}
+			var reject []int64
+			for _, other := range pending {
+				competitor, err := registry.Get(other.Provider)
+				if err != nil {
+					return err
+				}
+				enrichment, err := IsEnrichment(ctx, competitor)
+				if err != nil {
+					return err
+				}
+				if !enrichment {
+					reject = append(reject, other.ID)
+				}
+			}
+			if len(reject) > 0 {
+				if _, err := model.Query[models.MetadataCandidate]().WhereIn("id", reject).
+					Update(ctx, db.Values{"status": models.CandidateRejected}); err != nil {
+					return err
+				}
 			}
 		}
 
