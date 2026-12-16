@@ -97,7 +97,7 @@ func TestNHentaiSearchRoutesDirectTitlesAndURLsToDetails(t *testing.T) {
 	}
 }
 
-func TestNHentaiSearchFiltersBlacklistedAndCapsResults(t *testing.T) {
+func TestNHentaiSearchFiltersBlacklistedWithoutDroppingRankedCandidates(t *testing.T) {
 	// Given
 	client := tests.New(t)
 	cdnCalls := 0
@@ -135,6 +135,7 @@ func TestNHentaiSearchFiltersBlacklistedAndCapsResults(t *testing.T) {
 		{ExternalID: "1", Title: "One", AltTitles: []string{"Ichi"}, URL: "https://nhentai.net/g/1/", CoverURL: "https://t.example.test/galleries/1/thumb.jpg"},
 		{ExternalID: "3", Title: "Three", URL: "https://nhentai.net/g/3/"},
 		{ExternalID: "4", Title: "Four", URL: "https://nhentai.net/g/4/"},
+		{ExternalID: "5", Title: "Five", URL: "https://nhentai.net/g/5/"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates = %#v, want %#v", got, want)

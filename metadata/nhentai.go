@@ -86,7 +86,7 @@ func (n NHentai) Search(ctx context.Context, apiKey, query string) ([]Candidate,
 		return nil, fmt.Errorf("nhentai search: %w", err)
 	}
 
-	candidates := make([]Candidate, 0, 3)
+	candidates := make([]Candidate, 0, len(body.Result))
 	var cdn *nhCDN
 	for _, record := range body.Result {
 		if record.Blacklisted {
@@ -117,9 +117,6 @@ func (n NHentai) Search(ctx context.Context, apiKey, query string) ([]Candidate,
 			}
 		}
 		candidates = append(candidates, candidate)
-		if len(candidates) == 3 {
-			break
-		}
 	}
 
 	return candidates, nil
