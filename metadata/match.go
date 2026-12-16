@@ -1,0 +1,213 @@
+package metadata
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"slices"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+
+	"app/library"
+	"app/models"
+)
+
+const autoLinkMargin = 0.1
+
+func APIKey(ctx context.Context, provider string) (string, bool, error) {
+	cred, err := model.Query[models.ProviderCredential]().WhereEq("provider", provider).First(ctx)
+	if _, missing := errors.AsType[*db.NotFoundError](err); missing {
+		return "", true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+
+	return cred.Key(), cred.Enabled, nil
+}
+
+// Uncertain matches only ever become review candidates; a series is linked
+// without a person only when auto-linking is on and one candidate clearly wins...
+func FindCandidates(ctx context.Context, provider Provider, series *models.Series) ([]models.MetadataCandidate, error) {
+	key, enabled, err := APIKey(ctx, provider.Name())
+	if err != nil || !enabled {
+		return nil, err
+	}
+
+	found, err := provider.Search(ctx, key, series.Title)
+	if err != nil {
+		return nil, err
+	}
+
+	year := 0
+	if series.Year != nil {
+		year = *series.Year
+	}
+
+	var stored []models.MetadataCandidate
+	for _, c := range found {
+		candidate, _, err := model.FirstOrCreate[models.MetadataCandidate](ctx,
+			db.Values{"series_id": series.ID, "provider": provider.Name(), "external_id": c.ExternalID},
+			db.Values{
+				"title":      c.Title,
+				"year":       nullableYear(c.Year),
+				"confidence": Confidence(series.Title, year, c),
+				"payload": db.NewJSON(models.CandidatePayload{
+					AltTitles: c.AltTitles, Description: c.Description, Type: c.Type, URL: c.URL, CoverURL: c.CoverURL,
+				}),
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		stored = append(stored, candidate)
+	}
+	slices.SortFunc(stored, func(a, b models.MetadataCandidate) int { return cmp.Compare(b.Confidence, a.Confidence) })
+
+	if err := settleState(ctx, series); err != nil {
+		return stored, err
+	}
+
+	settings, err := models.Settings(ctx)
+	if err != nil {
+		return stored, err
+	}
+	if winner, ok := clearWinner(stored, settings); ok {
+		return stored, Accept(ctx, provider, &winner)
+	}
+
+	return stored, nil
+}
+
+func Accept(ctx context.Context, provider Provider, candidate *models.MetadataCandidate) error {
+	key, _, err := APIKey(ctx, provider.Name())
+	if err != nil {
+		return err
+	}
+	details, err := provider.Details(ctx, key, candidate.ExternalID)
+	if err != nil {
+		return err
+	}
+
+	return db.Transaction(ctx, func(ctx context.Context) error {
+		series, err := model.Find[models.Series](ctx, candidate.SeriesID)
+		if err != nil {
+			return err
+		}
+		if err := apply(ctx, &series, provider, details); err != nil {
+			return err
+		}
+		if _, err := model.Query[models.MetadataCandidate]().
+			WhereEq("series_id", series.ID).
+			WhereEq("status", models.CandidatePending).
+			WhereNe("id", candidate.ID).
+			Update(ctx, db.Values{"status": models.CandidateRejected}); err != nil {
+			return err
+		}
+
+		return model.Update(ctx, candidate, db.Values{"status": models.CandidateAccepted})
+	})
+}
+
+func Reject(ctx context.Context, candidate *models.MetadataCandidate) error {
+	if err := model.Update(ctx, candidate, db.Values{"status": models.CandidateRejected}); err != nil {
+		return err
+	}
+	series, err := model.Find[models.Series](ctx, candidate.SeriesID)
+	if err != nil {
+		return err
+	}
+
+	return settleState(ctx, &series)
+}
+
+func apply(ctx context.Context, series *models.Series, provider Provider, d Details) error {
+	values := db.Values{
+		"match_state":  models.Matched,
+		"provider":     provider.Name(),
+		"provider_id":  d.ExternalID,
+		"provider_url": nullable(d.URL),
+	}
+	if d.Description != "" {
+		values["description"] = d.Description
+	}
+	if d.Year != 0 {
+		values["year"] = d.Year
+	}
+	if d.Status != "" {
+		values["status"] = d.Status
+	}
+	if err := model.Update(ctx, series, values); err != nil {
+		return err
+	}
+
+	for _, name := range d.Tags {
+		tag, _, err := model.FirstOrCreate[models.Tag](ctx, db.Values{"name": name}, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := db.Exec(ctx, "insert into series_tag (series_id, tag_id) values (?, ?) on conflict do nothing", series.ID, tag.ID); err != nil {
+			return err
+		}
+	}
+	for _, person := range d.Creators {
+		if err := library.AttachCreator(ctx, series.ID, person.Name, person.Role); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func settleState(ctx context.Context, series *models.Series) error {
+	if series.MatchState == models.Matched {
+		return nil
+	}
+
+	pending, err := model.Query[models.MetadataCandidate]().
+		WhereEq("series_id", series.ID).
+		WhereEq("status", models.CandidatePending).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+
+	state := models.NoMatch
+	if pending {
+		state = models.InReview
+	}
+
+	return model.Update(ctx, series, db.Values{"match_state": state})
+}
+
+func clearWinner(candidates []models.MetadataCandidate, settings models.AppSettings) (models.MetadataCandidate, bool) {
+	var pending []models.MetadataCandidate
+	for _, c := range candidates {
+		if c.Status == models.CandidatePending {
+			pending = append(pending, c)
+		}
+	}
+	if !settings.AutoLink || len(pending) == 0 || pending[0].Confidence < settings.AutoLinkThreshold {
+		return models.MetadataCandidate{}, false
+	}
+	if len(pending) > 1 && pending[0].Confidence-pending[1].Confidence < autoLinkMargin {
+		return models.MetadataCandidate{}, false
+	}
+
+	return pending[0], true
+}
+
+func nullableYear(y int) *int {
+	if y == 0 {
+		return nil
+	}
+	return &y
+}
+
+func nullable(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
