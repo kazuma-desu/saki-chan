@@ -116,10 +116,14 @@ func Plan(ctx context.Context, lib *models.Library, template string) (models.Org
 			}
 
 			move := models.OrganizeMove{OrganizeBatchID: batch.ID, ReleaseID: &r.ID, FromPath: r.Path, ToPath: to, Status: MovePlanned}
-			if reason := conflict(lib, to, claimed); reason != "" {
+			if _, err := AffectedFiles(lib, &r); err != nil {
+				reason := err.Error()
 				move.Status, move.Error = MoveSkipped, &reason
+			} else if reason := conflict(lib, to, claimed); reason != "" {
+				move.Status, move.Error = MoveSkipped, &reason
+			} else {
+				claimed[to] = true
 			}
-			claimed[to] = true
 
 			if err := model.Create(ctx, &move); err != nil {
 				return err
@@ -203,19 +207,27 @@ func walkMoves(ctx context.Context, batch *models.OrganizeBatch, from, to string
 }
 
 func relocate(ctx context.Context, lib *models.Library, m *models.OrganizeMove, src, dst string) error {
-	if !filepath.IsLocal(filepath.FromSlash(dst)) {
-		return fmt.Errorf("%s escapes the library", dst)
-	}
-	if err := move(filepath.Join(lib.Path, filepath.FromSlash(src)), filepath.Join(lib.Path, filepath.FromSlash(dst))); err != nil {
-		return err
+	if !filepath.IsLocal(filepath.FromSlash(src)) || !filepath.IsLocal(filepath.FromSlash(dst)) {
+		return fmt.Errorf("move from %s to %s escapes the library", src, dst)
 	}
 	if m.ReleaseID == nil {
-		return nil
+		return fmt.Errorf("release for %s no longer exists", src)
 	}
-
-	_, err := model.Query[models.Release]().WhereEq("id", *m.ReleaseID).Update(ctx, db.Values{"path": dst})
-
-	return err
+	r, err := model.Find[models.Release](ctx, *m.ReleaseID)
+	if err != nil {
+		return err
+	}
+	if r.LibraryID != lib.ID || (r.Path != src && r.Path != dst) || r.Status == models.Quarantined {
+		return fmt.Errorf("release for %s has changed location", src)
+	}
+	if r.Path == dst {
+		_, err := AffectedFiles(lib, &r)
+		return err
+	}
+	if err := move(lib, &r, Abs(lib, &r), filepath.Join(lib.Path, filepath.FromSlash(dst))); err != nil {
+		return err
+	}
+	return model.Update(ctx, &r, db.Values{"path": dst})
 }
 
 func conflict(lib *models.Library, to string, claimed map[string]bool) string {
@@ -233,7 +245,10 @@ func conflict(lib *models.Library, to string, claimed map[string]bool) string {
 }
 
 func removeEmptyParents(root, p string) {
-	for dir := filepath.Dir(p); dir != root && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(p); dir != filepath.Clean(root) && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			return
+		}
 		if os.Remove(dir) != nil {
 			return
 		}

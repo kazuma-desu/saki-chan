@@ -8,12 +8,14 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/handlers/quarantines"
 	"app/library"
 	"app/models"
 )
 
 type Confirmation struct {
-	Confirm string `json:"confirm"`
+	Confirm    string `json:"confirm"`
+	TransferTo *int64 `json:"transfer_to"`
 }
 
 func (f *Confirmation) Rules() validation.Rules {
@@ -40,8 +42,11 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if fail := quarantines.Transfer(r, &release, form.TransferTo); fail != nil {
+		return fail
+	}
 	if err := library.Purge(r, &lib, &release); err != nil {
-		return web.Fail(err)
+		return web.Invalid("release", err.Error())
 	}
 	inertia.Flash(r, "toast", release.Name()+" was permanently deleted.")
 

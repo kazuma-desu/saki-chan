@@ -1,4 +1,4 @@
-import { Form } from '@inertiajs/react';
+import { Link, usePage } from '@inertiajs/react';
 import { ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -6,12 +6,15 @@ import type { ReactNode } from 'react';
 import { Badge, StatusBadge } from '@/components/Badge';
 import { ActionButton, Button } from '@/components/Button';
 import { Dialog } from '@/components/Dialog';
-import { Field, inputClass } from '@/components/Field';
 import { Empty, PageHeader, Panel, Section } from '@/components/Page';
 import { Time } from '@/components/Time';
 import AppLayout from '@/layouts/AppLayout';
 import { basename, formatBytes, plural } from '@/lib/format';
 import type { Release } from '@/types/models';
+
+import { Comparison } from './Comparison';
+import { FileAction } from './FileAction';
+import type { Detail } from './FileAction';
 
 interface Group {
     pages_hash: string;
@@ -22,9 +25,12 @@ interface Group {
 interface Props {
     groups: Group[] | null;
     quarantined: Release[];
+    details: Record<number, Detail>;
+    shorter: Release[];
 }
 
-function ReleaseFacts({ release, children }: { release: Release; children?: ReactNode }) {
+function ReleaseFacts({ release, detail, children }: { release: Release; detail?: Detail; children?: ReactNode }) {
+    const { profile } = usePage().props;
     return (
         <div className="flex min-w-0 flex-1 basis-72 flex-col gap-2">
             <p className="font-mono text-xs wrap-anywhere">{release.path}</p>
@@ -34,63 +40,50 @@ function ReleaseFacts({ release, children }: { release: Release; children?: Reac
                 {release.library && <span>{release.library.name}</span>}
                 <span>{formatBytes(release.size)}</span>
                 <span>{plural(release.page_count, 'page')}</span>
+                <span>{release.kind}</span>
+                <span>{release.language ?? 'Unknown language'}</span>
+                {release.work && <span>{release.work.title}</span>}
             </div>
+            {profile && detail && (
+                <p className="text-xs text-muted">
+                    {profile.name}:{' '}
+                    {detail.progress
+                        ? detail.progress.completed
+                            ? 'Completed'
+                            : `Page ${detail.progress.page + 1}`
+                        : 'Unread'}
+                    {' · '}
+                    {plural(detail.bookmarks, 'bookmark')}
+                </p>
+            )}
+            {detail?.blocked && <p className="text-xs wrap-anywhere text-danger">{detail.blocked}</p>}
             {children}
         </div>
     );
 }
 
-function PurgeForm({ release, onClose }: { release: Release; onClose: () => void }) {
-    const fileName = basename(release.path);
-    const [typed, setTyped] = useState('');
-
-    return (
-        <Form
-            action={`/releases/${release.id}/purge`}
-            method="post"
-            disableWhileProcessing
-            options={{ preserveScroll: true }}
-            onSuccess={onClose}
-            className="flex flex-col gap-4"
-        >
-            {({ errors, processing }) => (
-                <>
-                    <p className="text-muted">
-                        This deletes the quarantined file from disk and removes it from the catalog. It cannot be
-                        restored afterwards.
-                    </p>
-                    <p className="rounded-md bg-fg/8 px-3 py-2 font-mono text-xs wrap-anywhere select-all">
-                        {fileName}
-                    </p>
-                    <Field label="Type the file name to confirm" error={errors.confirm}>
-                        {(control) => (
-                            <input
-                                {...control}
-                                name="confirm"
-                                value={typed}
-                                onChange={(event) => setTyped(event.target.value)}
-                                autoComplete="off"
-                                autoCapitalize="none"
-                                spellCheck={false}
-                                className={`${inputClass} font-mono`}
-                            />
-                        )}
-                    </Field>
-                    <div className="flex flex-wrap justify-end gap-2">
-                        <Button onClick={onClose}>Cancel</Button>
-                        <Button type="submit" variant="danger" disabled={typed !== fileName} processing={processing}>
-                            Delete permanently
-                        </Button>
-                    </div>
-                </>
-            )}
-        </Form>
+function savings(group: Group, details: Props['details']) {
+    const ready = group.releases.filter((r) => r.status === 'ready' && r.page_count > 0 && !details[r.id]?.blocked);
+    const keep = ready.find((r) => r.preferred) ?? ready[0];
+    if (!keep) return null;
+    const bytes = group.releases.reduce(
+        (sum, r) =>
+            sum +
+            (r.id !== keep.id && !details[r.id]?.blocked && (r.status === 'ready' || r.status === 'quarantined')
+                ? r.size
+                : 0),
+        0,
     );
+    return bytes > 0 ? `Estimated savings after purge: ${formatBytes(bytes)} if you keep ${keep.path}.` : null;
 }
 
-export default function Index({ groups, quarantined }: Props) {
-    const [purging, setPurging] = useState<Release | null>(null);
+export default function Index({ groups, quarantined, details, shorter }: Props) {
+    const [selected, select] = useState<number | null>(null);
     const duplicates = groups ?? [];
+    const releases = duplicates.flatMap((g) => g.releases);
+    const target = [...quarantined, ...releases].find((r) => r.id === selected);
+    const detail = target && details[target.id];
+    const { errors, profile } = usePage().props;
 
     return (
         <>
@@ -103,6 +96,16 @@ export default function Index({ groups, quarantined }: Props) {
                     library, and Restore puts it back. Only Purge deletes, and only after you type the file name.
                 </p>
             </Panel>
+            {!profile && (
+                <Link href="/profiles" className="underline">
+                    Choose a profile to see and transfer reading progress.
+                </Link>
+            )}
+            {!target && errors.release && (
+                <p role="alert" className="text-danger">
+                    {errors.release}
+                </p>
+            )}
 
             <Section title="Duplicate groups">
                 {duplicates.length === 0 ? (
@@ -121,30 +124,40 @@ export default function Index({ groups, quarantined }: Props) {
                                         {group.exact ? 'Identical files' : 'Same pages, different files'}
                                     </Badge>
                                 </div>
+                                <p className="px-4 text-sm wrap-anywhere text-muted">
+                                    {group.exact
+                                        ? 'The content hashes match.'
+                                        : 'The ordered page hashes match, but the file contents differ.'}{' '}
+                                    {savings(group, details)}
+                                </p>
+                                <Comparison releases={group.releases} />
                                 <ul className="divide-y divide-line">
                                     {group.releases.map((release) => (
                                         <li
                                             key={release.id}
                                             className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3"
                                         >
-                                            <ReleaseFacts release={release} />
+                                            <ReleaseFacts release={release} detail={details[release.id]} />
                                             <div className="flex flex-wrap gap-2">
                                                 <ActionButton
                                                     size="sm"
                                                     href={`/releases/${release.id}/preference`}
-                                                    disabled={release.preferred || release.status === 'quarantined'}
+                                                    disabled={release.preferred || release.status !== 'ready'}
                                                     aria-label={`Prefer ${basename(release.path)}`}
                                                 >
                                                     Prefer
                                                 </ActionButton>
-                                                <ActionButton
+                                                <Button
                                                     size="sm"
-                                                    href={`/releases/${release.id}/quarantine`}
-                                                    disabled={release.status === 'quarantined'}
+                                                    onClick={() => select(release.id)}
+                                                    disabled={
+                                                        release.status === 'quarantined' ||
+                                                        !!details[release.id]?.blocked
+                                                    }
                                                     aria-label={`Quarantine ${basename(release.path)}`}
                                                 >
                                                     Quarantine
-                                                </ActionButton>
+                                                </Button>
                                             </div>
                                         </li>
                                     ))}
@@ -155,6 +168,26 @@ export default function Index({ groups, quarantined }: Props) {
                 )}
             </Section>
 
+            {shorter.length > 0 && (
+                <Section
+                    title="Possibly incomplete"
+                    description="These have fewer pages than another release of the same work. They may be different editions, not duplicates."
+                >
+                    <Panel>
+                        <ul className="divide-y divide-line">
+                            {shorter.map((release) => (
+                                <li key={release.id} className="p-4">
+                                    <ReleaseFacts release={release}>
+                                        <Link href={`/series/${release.series_id}`} className="text-sm underline">
+                                            Review {release.series?.title}
+                                        </Link>
+                                    </ReleaseFacts>
+                                </li>
+                            ))}
+                        </ul>
+                    </Panel>
+                </Section>
+            )}
             <Section title="Quarantine">
                 {quarantined.length === 0 ? (
                     <p className="text-muted">Nothing is in quarantine.</p>
@@ -163,7 +196,7 @@ export default function Index({ groups, quarantined }: Props) {
                         <ul className="divide-y divide-line">
                             {quarantined.map((release) => (
                                 <li key={release.id} className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
-                                    <ReleaseFacts release={release}>
+                                    <ReleaseFacts release={release} detail={details[release.id]}>
                                         <p className="text-xs wrap-anywhere text-muted">
                                             {release.series?.title} - quarantined{' '}
                                             <Time value={release.quarantined_at} />
@@ -181,7 +214,8 @@ export default function Index({ groups, quarantined }: Props) {
                                         <Button
                                             size="sm"
                                             variant="danger"
-                                            onClick={() => setPurging(release)}
+                                            disabled={!!details[release.id]?.blocked}
+                                            onClick={() => select(release.id)}
                                             aria-label={`Purge ${basename(release.path)}`}
                                         >
                                             Purge
@@ -194,8 +228,14 @@ export default function Index({ groups, quarantined }: Props) {
                 )}
             </Section>
 
-            <Dialog open={purging !== null} onClose={() => setPurging(null)} title="Delete this file permanently?">
-                {purging && <PurgeForm release={purging} onClose={() => setPurging(null)} />}
+            <Dialog
+                open={!!target}
+                onClose={() => select(null)}
+                title={target?.status === 'quarantined' ? 'Delete permanently?' : 'Move to quarantine?'}
+            >
+                {target && detail && (
+                    <FileAction release={target} detail={detail} releases={releases} onClose={() => select(null)} />
+                )}
             </Dialog>
         </>
     );
