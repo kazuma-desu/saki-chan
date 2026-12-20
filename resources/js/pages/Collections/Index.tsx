@@ -1,6 +1,6 @@
-import { Form } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
 
-import { ActionButton, Button } from '@/components/Button';
+import { ActionButton, Button, buttonClass } from '@/components/Button';
 import { ConfirmButton } from '@/components/Confirm';
 import { Field, inputClass } from '@/components/Field';
 import { Empty, PageHeader, Panel, Section } from '@/components/Page';
@@ -48,7 +48,7 @@ export default function Index({ collections }: { collections: Collection[] }) {
 
             {collections.length === 0 && (
                 <Empty title="No collections yet">
-                    <p>Create one above, then add series to it from any series page.</p>
+                    <p>Create a collection to group series for this profile.</p>
                 </Empty>
             )}
 
@@ -61,18 +61,27 @@ export default function Index({ collections }: { collections: Collection[] }) {
                         title={collection.name}
                         description={`${formatNumber(series.length)} series`}
                         actions={
-                            <ConfirmButton
-                                label="Delete collection"
-                                title={`Delete ${collection.name}?`}
-                                confirmLabel="Delete collection"
-                                href={`/collections/${collection.id}`}
-                            >
-                                <p>The collection is removed. The series in it stay in your library.</p>
-                            </ConfirmButton>
+                            <div className="flex flex-wrap gap-2">
+                                <Link
+                                    href={`/collections/${collection.id}/series`}
+                                    className={buttonClass()}
+                                    aria-label={`Add series to ${collection.name}`}
+                                >
+                                    Add series
+                                </Link>
+                                <ConfirmButton
+                                    label="Delete collection"
+                                    title={`Delete ${collection.name}?`}
+                                    confirmLabel="Delete collection"
+                                    href={`/collections/${collection.id}`}
+                                >
+                                    <p>The collection is removed. The series in it stay in your library.</p>
+                                </ConfirmButton>
+                            </div>
                         }
                     >
                         {series.length === 0 ? (
-                            <p className="text-muted">Empty. Add series to it from a series page.</p>
+                            <p className="text-muted">No series in this collection yet.</p>
                         ) : (
                             <SeriesGrid>
                                 {series.map((entry) => (

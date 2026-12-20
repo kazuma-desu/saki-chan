@@ -121,6 +121,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	reading.Get("/collections", collections.Index).Name("collections.index")
 	reading.Post("/collections", collections.Store).Name("collections.store")
 	reading.Delete("/collections/{collection}", collections.Destroy).Name("collections.destroy").Where("collection", routing.Number)
+	reading.Get("/collections/{collection}/series", collectionseries.Index).Name("collections.series.index").Where("collection", routing.Number)
 	reading.Post("/collections/{collection}/series", collectionseries.Store).Name("collections.series.store").Where("collection", routing.Number)
 	reading.Delete("/collections/{collection}/series/{series}", collectionseries.Destroy).Name("collections.series.destroy").Where("collection", routing.Number).Where("series", routing.Number)
 
