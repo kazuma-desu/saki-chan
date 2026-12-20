@@ -1,0 +1,18 @@
+{
+    "name": "Saki",
+    "short_name": "Saki",
+    "description": "Your self-hosted manga library.",
+    "start_url": "/",
+    "scope": "/",
+    "display": "standalone",
+    "background_color": "#0d0c0b",
+    "theme_color": "#0d0c0b",
+    "icons": [
+        {
+            "src": "/offline-icon.svg",
+            "sizes": "any",
+            "type": "image/svg+xml",
+            "purpose": "any"
+        }
+    ]
+}

@@ -1,6 +1,10 @@
 package progress
 
 import (
+	"errors"
+	"net/http"
+	"time"
+
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -12,7 +16,10 @@ import (
 )
 
 type Position struct {
-	Page int `json:"page"`
+	Page      int    `json:"page"`
+	ProfileID *int64 `json:"profile_id"`
+	// ReadAt is set when an offline reader replays a queued position, so it cannot overwrite newer reading done elsewhere.
+	ReadAt *time.Time `json:"read_at"`
 }
 
 func (f *Position) Rules() validation.Rules {
@@ -31,6 +38,19 @@ func Update(r *web.Request) *web.Response {
 	form, err := r.Validate[Position]()
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	if form.ProfileID != nil && *form.ProfileID != p.ID {
+		return web.Abort(http.StatusConflict)
+	}
+	if form.ReadAt != nil {
+		existing, err := model.Query[models.ReadingProgress]().WhereEq("profile_id", p.ID).WhereEq("release_id", release.ID).First(r)
+		if _, missing := errors.AsType[*db.NotFoundError](err); err != nil && !missing {
+			return web.Fail(err)
+		}
+		if err == nil && existing.UpdatedAt.After(*form.ReadAt) {
+			return web.NoContent()
+		}
 	}
 
 	page := min(form.Page, max(release.PageCount-1, 0))

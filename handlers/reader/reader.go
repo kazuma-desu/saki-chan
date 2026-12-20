@@ -1,6 +1,10 @@
 package reader
 
 import (
+	"errors"
+	"time"
+
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
@@ -17,8 +21,15 @@ type Position struct {
 }
 
 type Neighbor struct {
-	ID    int64  `json:"id"`
-	Title string `json:"title"`
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	PageCount int    `json:"page_count"`
+}
+
+type Saved struct {
+	Page      int       `json:"page"`
+	Completed bool      `json:"completed"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func Show(r *web.Request) *web.Response {
@@ -62,13 +73,19 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var saved *Saved
 	progress, err := model.Query[models.ReadingProgress]().WhereEq("profile_id", p.ID).WhereEq("release_id", release.ID).First(r)
+	if _, missing := errors.AsType[*db.NotFoundError](err); err != nil && !missing {
+		return web.Fail(err)
+	} else if err == nil {
+		saved = &Saved{Page: progress.Page, Completed: progress.Completed, UpdatedAt: progress.UpdatedAt}
+	}
 	startPage := 0
 	switch {
 	case position.Page != nil:
 		startPage = min(max(*position.Page, 0), max(len(pageList)-1, 0))
-	case err == nil && !progress.Completed:
-		startPage = progress.Page
+	case saved != nil && !saved.Completed:
+		startPage = saved.Page
 	}
 	bookmarks, err := model.Query[models.Bookmark]().WhereEq("profile_id", p.ID).WhereEq("release_id", release.ID).OrderBy("page").Get(r)
 	if err != nil {
@@ -86,6 +103,7 @@ func Show(r *web.Request) *web.Response {
 		"pages":     pageList,
 		"problem":   problem,
 		"startPage": startPage,
+		"saved":     saved,
 		"bookmarks": bookmarks,
 		"previous":  previous,
 		"next":      next,
@@ -98,36 +116,25 @@ func neighbors(r *web.Request, release *models.Release) (*Neighbor, *Neighbor, e
 		return nil, nil, err
 	}
 
-	var readable []Neighbor
-	at := -1
+	var previous *Neighbor
+	pastCurrent := false
 	for _, w := range works {
+		if w.ID == release.WorkID {
+			pastCurrent = true
+			continue
+		}
+		// Works already sorts preferred releases first.
 		for _, rel := range w.Releases {
-			if rel.ID == release.ID {
-				at = len(readable)
+			if !rel.Readable() || rel.PageCount == 0 {
+				continue
 			}
-			if rel.Readable() && (rel.ID == release.ID || rel.Preferred || !hasPreferred(w)) {
-				readable = append(readable, Neighbor{ID: rel.ID, Title: w.Title})
-				break
+			n := &Neighbor{ID: rel.ID, Title: w.Title, PageCount: rel.PageCount}
+			if pastCurrent {
+				return previous, n, nil
 			}
+			previous = n
+			break
 		}
 	}
-
-	var previous, next *Neighbor
-	if at > 0 {
-		previous = &readable[at-1]
-	}
-	if at >= 0 && at+1 < len(readable) {
-		next = &readable[at+1]
-	}
-
-	return previous, next, nil
-}
-
-func hasPreferred(w models.Work) bool {
-	for _, r := range w.Releases {
-		if r.Preferred && r.Readable() {
-			return true
-		}
-	}
-	return false
+	return previous, nil, nil
 }
