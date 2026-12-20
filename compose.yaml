@@ -1,0 +1,96 @@
+x-saki: &saki
+    image: ${SAKI_IMAGE:-saki:local}
+    build:
+        context: .
+        args:
+            UID: ${SAKI_UID:-1000}
+            GID: ${SAKI_GID:-1000}
+    pull_policy: never
+    environment:
+        DATABASE_URL: postgres://saki:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@db:5432/saki?sslmode=disable
+        APP_KEY: ${APP_KEY:?set APP_KEY in deploy/.env}
+        APP_URL: ${APP_URL:-http://localhost:8000}
+        LOG_CHANNEL: stderr
+        BROADCAST_CONNECTION: discard
+    volumes:
+        - storage:/app/storage
+        - ${SAKI_LIBRARY_DIR:?set SAKI_LIBRARY_DIR in deploy/.env}:/library
+    restart: unless-stopped
+    stop_grace_period: 40s
+
+services:
+    db:
+        image: docker.io/library/postgres:17
+        environment:
+            POSTGRES_USER: saki
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+            POSTGRES_DB: saki
+        volumes:
+            - pgdata:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U saki -d saki']
+            interval: 10s
+            timeout: 5s
+            retries: 10
+            start_period: 20s
+        restart: unless-stopped
+
+    migrate:
+        <<: *saki
+        command: ['migrate', '--force']
+        restart: 'no'
+        healthcheck:
+            disable: true
+        depends_on:
+            db:
+                condition: service_healthy
+
+    app:
+        <<: *saki
+        healthcheck:
+            test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8000/up']
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+        ports:
+            - '${SAKI_BIND:-127.0.0.1}:${SAKI_PORT:-8000}:8000'
+        depends_on:
+            db:
+                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
+
+    worker:
+        <<: *saki
+        command: ['queue:work']
+        healthcheck:
+            test: ['CMD', 'pgrep', '-f', 'queue:work']
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+        depends_on:
+            db:
+                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
+
+    scheduler:
+        <<: *saki
+        command: ['schedule:work']
+        healthcheck:
+            test: ['CMD', 'pgrep', '-f', 'schedule:work']
+            interval: 30s
+            timeout: 5s
+            retries: 3
+            start_period: 20s
+        depends_on:
+            db:
+                condition: service_healthy
+            migrate:
+                condition: service_completed_successfully
+
+volumes:
+    storage:
+    pgdata:

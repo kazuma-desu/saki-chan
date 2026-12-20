@@ -27,6 +27,8 @@ It's built with [Laravel for Go](https://laravel.com/go) (`go.laravel.com`), Pos
 
 ## Setup
 
+For a container installation, see [Compose setup, backups and upgrades](docs/deployment.md).
+
 ```shell
 git clone <this repo> saki && cd saki
 cp .env.example .env
@@ -114,7 +116,7 @@ This generates a small library of placeholder pages in `storage/app/demo-library
 | `library:add PATH [--name]` | Register a library folder. |
 | `library:scan [ID] [--sync]` | Queue the scan pipeline, or scan and hash in-process with `--sync`. |
 | `catalog:export [FILE]` | Write the catalog as JSON (stdout by default). |
-| `catalog:import FILE` | Merge an export into this database. Safe to run more than once. |
+| `catalog:import FILE [--restore-settings]` | Merge an export. Local settings are preserved unless explicitly selected. |
 | `queue:work`, `schedule:work`, `reverb:start` | Background worker, scheduler and WebSocket server. |
 | `workflow:list`, `queue:failed`, `queue:retry` | Inspect workflows and failed jobs. |
 
@@ -131,7 +133,13 @@ Run `go run . list` for everything.
 
 ## Metadata providers
 
-Providers implement the small `metadata.Provider` interface (`Search` and `Details`) and are registered in `services/services.go`. MangaUpdates is the only one built in. To add another, implement the interface in `metadata/` and pass it to `metadata.NewRegistry`. Settings, onboarding, matching and the review queue all read from the registry.
+MangaUpdates supports automatic search and manual numeric ID lookup. On a series, open **Metadata sources and field locks** to protect local fields or read `ComicInfo.xml` alongside an archive or inside a page folder. Manual lookups go to Review. Search providers implement `metadata.Provider` in `metadata/` and are registered in `services/services.go`.
+
+## Browsing and reading
+
+**Artists** groups credited series. **Collections** lets each profile group titles and browse automatic shelves. Completed means every readable work has a finished copy. Operations flags possible gaps in numbered volumes. Series edits, splits, merges and custom covers change the catalog, not the media files.
+
+The reader remembers display preferences per profile and series on this device. Enable automatic continuation in Display settings. Use **U** to undo a jump. **Offline reading** requires HTTPS or localhost. Saved copies live in browser storage, not in the catalog. Profiles are not a security boundary: only save on a trusted device. Reopen the reader online to sync pending progress. Remove offline copies through the same panel.
 
 ## Tests
 

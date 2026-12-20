@@ -1,0 +1,46 @@
+x-logging: &logging
+    driver: json-file
+    options:
+        max-size: '10m'
+        max-file: '5'
+
+x-hardened: &hardened
+    restart: always
+    read_only: true
+    tmpfs:
+        - /tmp
+    cap_drop:
+        - ALL
+    security_opt:
+        - no-new-privileges:true
+    logging: *logging
+
+services:
+    db:
+        restart: always
+        logging: *logging
+    migrate:
+        <<: *hardened
+        restart: 'no'
+    app:
+        <<: *hardened
+        environment:
+            APP_ENV: production
+            APP_DEBUG: 'false'
+            SERVER_MAX_CONNECTIONS: '2048'
+        deploy:
+            resources:
+                limits:
+                    memory: 1g
+    worker:
+        <<: *hardened
+        deploy:
+            resources:
+                limits:
+                    memory: 1g
+    scheduler:
+        <<: *hardened
+        deploy:
+            resources:
+                limits:
+                    memory: 256m
