@@ -14,6 +14,26 @@ export default function Index({ collections }: { collections: Collection[] }) {
         <>
             <PageHeader title="Collections" />
 
+            <Section title="Smart collections">
+                <nav className="flex flex-wrap gap-2" aria-label="Smart collections">
+                    <Link href="/library?reading=unread" className={buttonClass()}>
+                        Unread
+                    </Link>
+                    <Link href="/library?reading=reading" className={buttonClass()}>
+                        In progress
+                    </Link>
+                    <Link href="/library?reading=finished" className={buttonClass()}>
+                        Completed
+                    </Link>
+                    <Link href="/library?recent=1&sort=recent" className={buttonClass()}>
+                        Added in the last 30 days
+                    </Link>
+                    <Link href="/library?favorites=1" className={buttonClass()}>
+                        Favorites
+                    </Link>
+                </nav>
+            </Section>
+
             <Panel className="p-4 sm:p-6">
                 <Form
                     action="/collections"

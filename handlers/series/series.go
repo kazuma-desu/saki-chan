@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -22,6 +23,9 @@ import (
 type Filters struct {
 	Q         string `json:"q"`
 	Artist    string `json:"artist"`
+	Year      string `json:"year"`
+	Reading   string `json:"reading"`
+	Recent    bool   `json:"recent"`
 	Tag       string `json:"tag"`
 	State     string `json:"state"`
 	Language  string `json:"language"`
@@ -33,6 +37,8 @@ func (f *Filters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Q, rule.Max(200)),
 		rule.Field(&f.Artist, rule.Max(255)),
+		rule.Field(&f.Year, rule.Max(4)),
+		rule.Field(&f.Reading, rule.In("", "unread", "reading", "finished")),
 		rule.Field(&f.State, rule.In("", "unmatched", "review", "matched", "no_match")),
 		rule.Field(&f.Sort, rule.In("", "title", "recent", "year")),
 	)
@@ -87,6 +93,13 @@ func Index(r *web.Request) *web.Response {
 	if filters.Language != "" {
 		query = query.WhereEq("language", filters.Language)
 	}
+	if filters.Year != "" {
+		query = query.WhereRaw("series.year::text = ?", filters.Year)
+	}
+	if filters.Recent {
+		query = query.WhereRaw("series.created_at >= ?", date.Now(r).AddDate(0, 0, -30))
+	}
+	query = byReadingState(query, filters.Reading, p.ID)
 	if filters.Favorites {
 		query = query.WhereRaw("exists (select 1 from favorites f where f.series_id = series.id and f.profile_id = ?)", p.ID)
 	}
@@ -112,12 +125,38 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	years, err := db.Select[int](r, "select distinct year from series where year is not null order by year desc")
+	if err != nil {
+		return web.Fail(err)
+	}
 	return inertia.Render("Library/Index", inertia.Props{
+		"years":     years,
 		"series":    page.WithQueryString(),
 		"filters":   filters,
 		"tags":      tags,
 		"languages": languages,
 	})
+}
+
+func byReadingState(query *model.Builder[models.Series], state string, profileID int64) *model.Builder[models.Series] {
+	if state == "" {
+		return query
+	}
+	// A finished alternative edition counts for the entire work.
+	const available = `select 1 from releases r where r.series_id = series.id and r.status = 'ready'`
+	const started = `exists (` + available + ` and exists (
+		select 1 from reading_progress p where p.release_id = r.id and p.profile_id = ?))`
+	const unfinished = `exists (` + available + ` and not exists (
+		select 1 from releases alt join reading_progress p on p.release_id = alt.id
+		where alt.work_id = r.work_id and alt.status = 'ready' and p.completed and p.profile_id = ?))`
+	switch state {
+	case "unread":
+		return query.WhereRaw("exists ("+available+") and not "+started, profileID)
+	case "reading":
+		return query.WhereRaw(started+" and "+unfinished, profileID, profileID)
+	default:
+		return query.WhereRaw(started+" and not "+unfinished, profileID, profileID)
+	}
 }
 
 func Show(r *web.Request) *web.Response {

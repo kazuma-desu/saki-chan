@@ -50,6 +50,8 @@ const issueKinds: Record<string, [Tone, string]> = {
     missing: ['warning', 'Missing'],
     vanished: ['warning', 'Gone from disk'],
     'quarantine-lost': ['danger', 'Quarantine copy lost'],
+    'quarantine-conflict': ['warning', 'Restore path occupied'],
+    'volume-gap': ['warning', 'Possible volume gap'],
     'empty-series': ['neutral', 'Empty series'],
     'preferred-conflict': ['warning', 'Preferred conflict'],
 };

@@ -15,6 +15,9 @@ import type { Paginator, Series } from '@/types/models';
 interface Filters {
     q: string;
     artist: string;
+    year: string;
+    recent: boolean;
+    reading: string;
     tag: string;
     state: string;
     language: string;
@@ -27,6 +30,7 @@ interface Props {
     filters: Filters;
     tags: string[];
     languages: string[];
+    years: number[];
 }
 
 const states = [
@@ -52,7 +56,7 @@ function query(filters: Filters): Record<string, string | number> {
     );
 }
 
-export default function Index({ series, filters, tags, languages }: Props) {
+export default function Index({ series, filters, tags, languages, years }: Props) {
     const [draft, setDraft] = useState(filters);
     const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
     const filtered = Object.keys(query(filters)).some((key) => key !== 'sort');
@@ -148,6 +152,28 @@ export default function Index({ series, filters, tags, languages }: Props) {
                     ))}
                 </select>
                 <select
+                    aria-label="Publication year"
+                    value={draft.year}
+                    onChange={(event) => apply({ year: event.target.value })}
+                    className={selectClass}
+                >
+                    <option value="">All years</option>
+                    {years.map((year) => (
+                        <option key={year}>{year}</option>
+                    ))}
+                </select>
+                <select
+                    aria-label="Reading status"
+                    value={draft.reading}
+                    onChange={(event) => apply({ reading: event.target.value })}
+                    className={selectClass}
+                >
+                    <option value="">Any reading status</option>
+                    <option value="unread">Unread</option>
+                    <option value="reading">In progress</option>
+                    <option value="finished">Completed</option>
+                </select>
+                <select
                     aria-label="Sort order"
                     value={draft.sort}
                     onChange={(event) => apply({ sort: event.target.value })}
@@ -159,6 +185,11 @@ export default function Index({ series, filters, tags, languages }: Props) {
                         </option>
                     ))}
                 </select>
+                <Checkbox
+                    label="Added in the last 30 days"
+                    checked={draft.recent}
+                    onChange={(event) => apply({ recent: event.target.checked })}
+                />
                 <Checkbox
                     label="Favorites only"
                     checked={draft.favorites}

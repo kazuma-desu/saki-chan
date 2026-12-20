@@ -3,8 +3,10 @@ package catalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -110,6 +112,9 @@ func Integrity(ctx context.Context) ([]Issue, error) {
 			if r.QuarantinePath != nil && !exists(*r.QuarantinePath) {
 				issues = append(issues, Issue{Kind: "quarantine-lost", ReleaseID: &id, Subject: r.Path, Detail: "The quarantined copy is no longer on disk."})
 			}
+			if exists(library.Abs(r.Library, r)) {
+				issues = append(issues, Issue{Kind: "quarantine-conflict", ReleaseID: &id, Subject: r.Path, Detail: "Another file now occupies the original path. Move it aside before restoring."})
+			}
 		default:
 			if !exists(library.Abs(r.Library, r)) {
 				issues = append(issues, Issue{Kind: "vanished", ReleaseID: &id, Subject: r.Path, Detail: "Gone from disk since the last scan; re-scan to update."})
@@ -137,6 +142,37 @@ func Integrity(ctx context.Context) ([]Issue, error) {
 		issues = append(issues, Issue{Kind: "preferred-conflict", Subject: h[:12], Detail: "More than one release in this duplicate group is marked preferred."})
 	}
 
+	gaps, err := db.Select[struct {
+		ID    int64
+		Title string
+		First int
+		Last  int
+	}](ctx, `with numbered as (
+		select distinct w.series_id, w.number::integer as n from works w
+		where w.kind = 'volume' and w.number between 1 and 999999 and w.number = floor(w.number)
+		and exists (select 1 from releases r where r.work_id = w.id and r.status = 'ready')
+	), spans as (
+		select series_id, lag(n, 1, 0) over (partition by series_id order by n) + 1 as first, n - 1 as last
+		from numbered
+	) select s.id, s.title, spans.first, spans.last from spans join series s on s.id = spans.series_id
+	where spans.first <= spans.last order by s.id, spans.first`)
+	if err != nil {
+		return nil, err
+	}
+	for i := 0; i < len(gaps); {
+		g := gaps[i]
+		var ranges []string
+		for i < len(gaps) && gaps[i].ID == g.ID {
+			span := gaps[i]
+			label := fmt.Sprint(span.First)
+			if span.Last > span.First {
+				label = fmt.Sprintf("%d–%d", span.First, span.Last)
+			}
+			ranges = append(ranges, label)
+			i++
+		}
+		issues = append(issues, Issue{Kind: "volume-gap", SeriesID: &g.ID, Subject: g.Title, Detail: "No readable copy for volume numbers: " + strings.Join(ranges, ", ")})
+	}
 	return issues, nil
 }
 
