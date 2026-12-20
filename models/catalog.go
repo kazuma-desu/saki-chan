@@ -93,26 +93,27 @@ const (
 )
 
 type Release struct {
-	ID             int64         `json:"id"`
-	LibraryID      int64         `json:"library_id"`
-	SeriesID       int64         `json:"series_id"`
-	WorkID         int64         `json:"work_id"`
-	Path           string        `json:"path"`
-	Kind           string        `json:"kind"`
-	Status         ReleaseStatus `json:"status" db:",default"`
-	Error          *string       `json:"error"`
-	Size           int64         `json:"size" db:",default"`
-	ModifiedAt     *time.Time    `json:"modified_at"`
-	ContentHash    *string       `json:"content_hash"`
-	PagesHash      *string       `json:"pages_hash"`
-	PageCount      int           `json:"page_count" db:",default"`
-	Language       *string       `json:"language"`
-	Preferred      bool          `json:"preferred" db:",default"`
-	QuarantinePath *string       `json:"-"`
-	QuarantinedAt  *time.Time    `json:"quarantined_at"`
-	HashedAt       *time.Time    `json:"hashed_at"`
-	CreatedAt      time.Time     `json:"created_at"`
-	UpdatedAt      time.Time     `json:"updated_at"`
+	ID              int64         `json:"id"`
+	LibraryID       int64         `json:"library_id"`
+	SeriesID        int64         `json:"series_id"`
+	WorkID          int64         `json:"work_id"`
+	Path            string        `json:"path"`
+	Kind            string        `json:"kind"`
+	Status          ReleaseStatus `json:"status" db:",default"`
+	Error           *string       `json:"error"`
+	Size            int64         `json:"size" db:",default"`
+	ModifiedAt      *time.Time    `json:"modified_at"`
+	ScanFingerprint *string       `json:"-"`
+	ContentHash     *string       `json:"content_hash"`
+	PagesHash       *string       `json:"pages_hash"`
+	PageCount       int           `json:"page_count" db:",default"`
+	Language        *string       `json:"language"`
+	Preferred       bool          `json:"preferred" db:",default"`
+	QuarantinePath  *string       `json:"-"`
+	QuarantinedAt   *time.Time    `json:"quarantined_at"`
+	HashedAt        *time.Time    `json:"hashed_at"`
+	CreatedAt       time.Time     `json:"created_at"`
+	UpdatedAt       time.Time     `json:"updated_at"`
 
 	Library *Library `json:"library,omitzero" model:"belongs_to"`
 	Series  *Series  `json:"series,omitzero" model:"belongs_to"`

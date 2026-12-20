@@ -111,7 +111,7 @@ func (l *LibraryScan) Run(ctx context.Context, c *console.Console) error {
 		if err != nil {
 			return err
 		}
-		c.Successf("%s: %d found, %d new, %d changed, %d missing, %d hashed.", lib.Name, result.Found, result.Added, result.Changed, result.Missing, hashed)
+		c.Successf("%s: %d found, %d new, %d changed, %d missing, %d quarantine conflicts, %d hashed.", lib.Name, result.Found, result.Added, result.Changed, result.Missing, result.Conflicts, hashed)
 	}
 
 	return nil

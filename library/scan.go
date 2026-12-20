@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,17 +20,19 @@ import (
 type Progress func(done, total int, message string) error
 
 type ScanResult struct {
-	Found   int `json:"found"`
-	Added   int `json:"added"`
-	Changed int `json:"changed"`
-	Missing int `json:"missing"`
+	Found     int `json:"found"`
+	Added     int `json:"added"`
+	Changed   int `json:"changed"`
+	Missing   int `json:"missing"`
+	Conflicts int `json:"conflicts,omitempty"`
 }
 
-type candidate struct {
-	rel      string
-	kind     media.Kind
-	size     int64
-	modified time.Time
+type scanRow struct {
+	ID              int64
+	Path            string
+	Kind            string
+	Status          models.ReleaseStatus
+	ScanFingerprint *string
 }
 
 func Abs(lib *models.Library, release *models.Release) string {
@@ -41,31 +42,53 @@ func Abs(lib *models.Library, release *models.Release) string {
 // Scan only reads the filesystem; every change it makes is to catalog rows,
 // keyed by library and relative path so re-running it is always safe...
 func Scan(ctx context.Context, lib *models.Library, progress Progress) (ScanResult, error) {
-	candidates, err := discover(lib.Path)
+	candidates, err := discover(ctx, lib.Path)
 	if err != nil {
 		return ScanResult{}, err
 	}
 
 	result := ScanResult{Found: len(candidates)}
-	seen := make(map[string]bool, len(candidates))
+	rows, err := db.Table("releases").WhereEq("library_id", lib.ID).
+		Select("id", "path", "kind", "status", "scan_fingerprint").Get[scanRow](ctx)
+	if err != nil {
+		return result, err
+	}
+	unseen := make(map[string]*scanRow, len(rows))
+	for i := range rows {
+		unseen[rows[i].Path] = &rows[i]
+	}
 	for i, c := range candidates {
 		if err := progress(i, len(candidates), c.rel); err != nil {
 			return result, err
 		}
-		seen[c.rel] = true
-
-		added, changed, err := upsert(ctx, lib, c)
+		r := unseen[c.rel]
+		delete(unseen, c.rel)
+		switch {
+		case r == nil:
+			err = addRelease(ctx, lib, c)
+			if err == nil {
+				result.Added++
+			}
+		case r.Status == models.Quarantined:
+			// Restore still owns this path; never hash its replacement as the original.
+			result.Conflicts++
+		case r.Status == models.Missing || r.Kind != string(c.kind) || r.ScanFingerprint == nil || *r.ScanFingerprint != c.fingerprint:
+			var changed int64
+			changed, err = model.Query[models.Release]().WhereEq("id", r.ID).
+				WhereEq("path", c.rel).WhereNotIn("status", []models.ReleaseStatus{models.Quarantined}).
+				Update(ctx, db.Values{
+					"kind": c.kind, "size": c.size, "modified_at": c.modified.UTC().Truncate(time.Second),
+					"scan_fingerprint": c.fingerprint, "status": models.Pending, "error": nil,
+					"content_hash": nil, "pages_hash": nil, "hashed_at": nil, "page_count": 0,
+				})
+			result.Changed += int(changed)
+		}
 		if err != nil {
 			return result, fmt.Errorf("scan %s: %w", c.rel, err)
 		}
-		if added {
-			result.Added++
-		} else if changed {
-			result.Changed++
-		}
 	}
 
-	if result.Missing, err = markMissing(ctx, lib, seen); err != nil {
+	if result.Missing, err = markMissing(ctx, unseen); err != nil {
 		return result, err
 	}
 
@@ -78,166 +101,77 @@ func Scan(ctx context.Context, lib *models.Library, progress Progress) (ScanResu
 }
 
 func HashPending(ctx context.Context, lib *models.Library, progress Progress) (int, error) {
-	releases, err := model.Query[models.Release]().
+	pending := model.Query[models.Release]().
 		WhereEq("library_id", lib.ID).
-		WhereEq("status", models.Pending).
-		OrderBy("id").
-		Get(ctx)
+		WhereEq("status", models.Pending)
+	total, err := pending.Count(ctx)
 	if err != nil {
 		return 0, err
 	}
 
-	for i := range releases {
-		release := &releases[i]
-		if err := progress(i, len(releases), release.Path); err != nil {
-			return i, err
+	done := 0
+	for releases, err := range pending.ChunkByID(ctx, 256) {
+		if err != nil {
+			return done, err
 		}
-		if err := HashRelease(ctx, lib, release); err != nil {
-			return i, err
+		for i := range releases {
+			release := &releases[i]
+			if err := progress(done, int(total), release.Path); err != nil {
+				return done, err
+			}
+			if err := HashRelease(ctx, lib, release); err != nil {
+				return done, err
+			}
+			done++
 		}
 	}
 
-	return len(releases), progress(len(releases), len(releases), "Hashing complete")
+	return done, progress(done, done, "Hashing complete")
 }
 
 func HashRelease(ctx context.Context, lib *models.Library, release *models.Release) error {
+	if release.Status == models.Quarantined {
+		return nil
+	}
 	digest, err := media.Hash(ctx, Abs(lib, release), media.Kind(release.Kind), media.DefaultLimits)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	if err != nil {
-		return model.Update(ctx, release, db.Values{"status": models.Broken, "error": err.Error()})
-	}
-
-	return model.Update(ctx, release, db.Values{
+	values := db.Values{
 		"status":       models.Ready,
 		"error":        nil,
 		"content_hash": digest.ContentHash,
 		"pages_hash":   digest.PagesHash,
 		"page_count":   digest.PageCount,
 		"hashed_at":    date.Now(ctx),
-	})
-}
-
-func discover(root string) ([]candidate, error) {
-	info, err := os.Stat(root)
+	}
 	if err != nil {
-		return nil, err
+		values = db.Values{"status": models.Broken, "error": err.Error()}
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("%s is not a directory", root)
+	// A queued batch can outlive a quarantine or a rescan.
+	q := model.Query[models.Release]().WhereEq("id", release.ID).
+		WhereEq("path", release.Path).WhereEq("status", release.Status)
+	if release.ScanFingerprint != nil {
+		q = q.WhereEq("scan_fingerprint", *release.ScanFingerprint)
 	}
-
-	var found []candidate
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if p != root && strings.HasPrefix(d.Name(), ".") {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-
-		switch {
-		case d.IsDir() && p != root:
-			if c, ok, err := imageDirectory(p, filepath.ToSlash(rel)); err != nil || ok {
-				found = append(found, c)
-				return err
-			}
-		case d.Type().IsRegular() && media.IsArchive(d.Name()):
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			found = append(found, candidate{rel: filepath.ToSlash(rel), kind: media.KindArchive, size: info.Size(), modified: info.ModTime()})
-		}
-
-		return nil
-	})
-
-	return found, err
+	_, err = q.Update(ctx, values)
+	return err
 }
 
-func imageDirectory(p, rel string) (candidate, bool, error) {
-	entries, err := os.ReadDir(p)
-	if err != nil {
-		return candidate{}, false, err
-	}
-
-	c := candidate{rel: rel, kind: media.KindDirectory}
-	images := 0
-	for _, e := range entries {
-		if !e.Type().IsRegular() || !media.IsImage(e.Name()) || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			return candidate{}, false, err
-		}
-		images++
-		c.size += info.Size()
-		if info.ModTime().After(c.modified) {
-			c.modified = info.ModTime()
-		}
-	}
-
-	return c, images > 0, nil
-}
-
-func upsert(ctx context.Context, lib *models.Library, c candidate) (added, changed bool, err error) {
-	err = db.Transaction(ctx, func(ctx context.Context) error {
+func addRelease(ctx context.Context, lib *models.Library, c candidate) error {
+	return db.Transaction(ctx, func(ctx context.Context) error {
 		series, work, parsed, err := placeRelease(ctx, lib, c.rel)
 		if err != nil {
 			return err
 		}
 
 		modified := c.modified.UTC().Truncate(time.Second)
-		existing, err := model.Query[models.Release]().
-			WhereEq("library_id", lib.ID).
-			WhereEq("path", c.rel).
-			First(ctx)
-		if _, missing := errors.AsType[*db.NotFoundError](err); missing {
-			added = true
-			return model.Create(ctx, &models.Release{
-				LibraryID:  lib.ID,
-				SeriesID:   series.ID,
-				WorkID:     work.ID,
-				Path:       c.rel,
-				Kind:       string(c.kind),
-				Size:       c.size,
-				ModifiedAt: &modified,
-				Language:   optional(parsed.Language),
-			})
-		}
-		if err != nil {
-			return err
-		}
-
-		values := db.Values{"series_id": series.ID, "work_id": work.ID}
-		if existing.Size != c.size || existing.ModifiedAt == nil || !existing.ModifiedAt.Equal(modified) {
-			changed = true
-			values["size"] = c.size
-			values["modified_at"] = modified
-			values["content_hash"] = nil
-			values["pages_hash"] = nil
-			values["hashed_at"] = nil
-			values["status"] = models.Pending
-		} else if existing.Status == models.Missing {
-			changed = true
-			values["status"] = models.Pending
-		}
-
-		return model.Update(ctx, &existing, values)
+		return model.Create(ctx, &models.Release{
+			LibraryID: lib.ID, SeriesID: series.ID, WorkID: work.ID,
+			Path: c.rel, Kind: string(c.kind), Size: c.size, ModifiedAt: &modified,
+			ScanFingerprint: &c.fingerprint, Language: optional(parsed.Language),
+		})
 	})
-
-	return added, changed, err
 }
 
 func placeRelease(ctx context.Context, lib *models.Library, rel string) (models.Series, models.Work, ParsedName, error) {
@@ -299,28 +233,24 @@ func AttachCreator(ctx context.Context, seriesID int64, name, role string) error
 	return err
 }
 
-func markMissing(ctx context.Context, lib *models.Library, seen map[string]bool) (int, error) {
-	releases, err := model.Query[models.Release]().
-		WhereEq("library_id", lib.ID).
-		WhereNotIn("status", []models.ReleaseStatus{models.Missing, models.Quarantined}).
-		Get(ctx)
-	if err != nil {
-		return 0, err
-	}
-
+func markMissing(ctx context.Context, unseen map[string]*scanRow) (int, error) {
 	var gone []int64
-	for _, r := range releases {
-		if !seen[r.Path] {
+	for _, r := range unseen {
+		if r.Status != models.Missing && r.Status != models.Quarantined {
 			gone = append(gone, r.ID)
 		}
 	}
-	if len(gone) == 0 {
-		return 0, nil
+	count := 0
+	for ids := range slices.Chunk(gone, 500) {
+		n, err := model.Query[models.Release]().WhereIn("id", ids).
+			WhereNotIn("status", []models.ReleaseStatus{models.Missing, models.Quarantined}).
+			Update(ctx, db.Values{"status": models.Missing})
+		if err != nil {
+			return count, err
+		}
+		count += int(n)
 	}
-
-	_, err = model.Query[models.Release]().WhereIn("id", gone).Update(ctx, db.Values{"status": models.Missing})
-
-	return len(gone), err
+	return count, nil
 }
 
 func optional(s string) *string {

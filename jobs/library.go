@@ -40,7 +40,7 @@ func (j ScanLibrary) Handle(ctx context.Context) error {
 			return err
 		}
 
-		return progress(result.Found, result.Found, fmt.Sprintf("%d found, %d new, %d changed, %d missing", result.Found, result.Added, result.Changed, result.Missing))
+		return progress(result.Found, result.Found, fmt.Sprintf("%d found, %d new, %d changed, %d missing, %d quarantine conflicts", result.Found, result.Added, result.Changed, result.Missing, result.Conflicts))
 	})
 }
 
