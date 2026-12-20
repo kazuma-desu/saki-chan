@@ -18,6 +18,7 @@ type Changes struct {
 	DefaultScanInterval int     `json:"default_scan_interval"`
 	AutoLink            bool    `json:"auto_link"`
 	AutoLinkThreshold   float64 `json:"auto_link_threshold"`
+	NSFWEnabled         bool    `json:"nsfw_enabled"`
 }
 
 func (f *Changes) Rules() validation.Rules {
@@ -64,6 +65,7 @@ func Update(r *web.Request) *web.Response {
 		"default_scan_interval": form.DefaultScanInterval,
 		"auto_link":             form.AutoLink,
 		"auto_link_threshold":   form.AutoLinkThreshold,
+		"nsfw_enabled":          form.NSFWEnabled,
 	}); err != nil {
 		return web.Fail(err)
 	}

@@ -18,6 +18,7 @@ import (
 	"app/metadata"
 	"app/models"
 	"app/profile"
+	"app/services"
 )
 
 type Filters struct {
@@ -201,7 +202,11 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	pending, err := model.Query[models.MetadataCandidate]().WhereEq("series_id", series.ID).WhereEq("status", models.CandidatePending).Count(r)
+	providers, err := metadata.VisibleNames(r, services.From(r).Metadata)
+	if err != nil {
+		return web.Fail(err)
+	}
+	pending, err := model.Query[models.MetadataCandidate]().WhereEq("series_id", series.ID).WhereEq("status", models.CandidatePending).WhereIn("provider", providers).Count(r)
 	if err != nil {
 		return web.Fail(err)
 	}

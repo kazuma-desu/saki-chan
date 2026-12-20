@@ -101,16 +101,27 @@ func Scan(ctx context.Context, lib *models.Library, progress Progress) (ScanResu
 }
 
 func HashPending(ctx context.Context, lib *models.Library, progress Progress) (int, error) {
-	pending := model.Query[models.Release]().
-		WhereEq("library_id", lib.ID).
-		WhereEq("status", models.Pending)
-	total, err := pending.Count(ctx)
+	return hashReleases(ctx, lib, false, progress)
+}
+
+func HashAll(ctx context.Context, lib *models.Library, progress Progress) (int, error) {
+	return hashReleases(ctx, lib, true, progress)
+}
+
+func hashReleases(ctx context.Context, lib *models.Library, all bool, progress Progress) (int, error) {
+	query := model.Query[models.Release]().WhereEq("library_id", lib.ID)
+	if all {
+		query = query.WhereNotIn("status", []models.ReleaseStatus{models.Missing, models.Quarantined})
+	} else {
+		query = query.WhereEq("status", models.Pending)
+	}
+	total, err := query.Count(ctx)
 	if err != nil {
 		return 0, err
 	}
 
 	done := 0
-	for releases, err := range pending.ChunkByID(ctx, 256) {
+	for releases, err := range query.ChunkByID(ctx, 256) {
 		if err != nil {
 			return done, err
 		}

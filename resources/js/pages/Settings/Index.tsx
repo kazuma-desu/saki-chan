@@ -1,7 +1,8 @@
 import { Form } from '@inertiajs/react';
-import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
-import { ActionButton, Button } from '@/components/Button';
+import { ActionButton, Button, buttonClass } from '@/components/Button';
 import { ConfirmButton } from '@/components/Confirm';
 import { Dialog } from '@/components/Dialog';
 import { Checkbox, Field, inputClass } from '@/components/Field';
@@ -84,8 +85,57 @@ function LibraryForm({ library, onClose }: { library: Library; onClose: () => vo
     );
 }
 
+function LibraryScanMenu({ library, onFull }: { library: Library; onFull: () => void }) {
+    const ref = useRef<HTMLDetailsElement>(null);
+    const close = () => {
+        if (ref.current) {
+            ref.current.open = false;
+        }
+    };
+
+    useEffect(() => {
+        const closeOutside = (event: PointerEvent) => {
+            const menu = ref.current;
+            const target = event.target;
+            if (menu?.open && (!(target instanceof Node) || !menu.contains(target))) {
+                menu.open = false;
+            }
+        };
+        document.addEventListener('pointerdown', closeOutside);
+        return () => document.removeEventListener('pointerdown', closeOutside);
+    }, []);
+
+    return (
+        <details ref={ref} className="relative">
+            <summary
+                className={`${buttonClass('secondary', 'sm')} cursor-pointer list-none select-none [&::-webkit-details-marker]:hidden`}
+            >
+                Scan now
+                <ChevronDown aria-hidden className="size-3" />
+            </summary>
+            <div
+                onClick={close}
+                className="absolute right-0 z-10 mt-1 flex w-36 flex-col rounded-md border border-line bg-surface p-1 shadow-pop"
+            >
+                <ActionButton
+                    size="sm"
+                    variant="ghost"
+                    href={`/libraries/${library.id}/scans`}
+                    data={{ mode: 'incremental' }}
+                >
+                    Incremental
+                </ActionButton>
+                <Button size="sm" variant="ghost" onClick={onFull}>
+                    Full
+                </Button>
+            </div>
+        </details>
+    );
+}
+
 export default function Index({ settings, libraries, providers, account }: Props) {
     const [editing, setEditing] = useState<Library | null>(null);
+    const [fullScan, setFullScan] = useState<Library | null>(null);
 
     return (
         <>
@@ -164,6 +214,14 @@ export default function Index({ settings, libraries, providers, account }: Props
                                     )}
                                 </Field>
                                 <div className="sm:col-span-2">
+                                    <Checkbox
+                                        name="nsfw_enabled"
+                                        defaultChecked={settings.nsfw_enabled}
+                                        label="Enable NSFW features"
+                                        hint="Allow adult manga and doujin metadata providers. Turning this off stops adult lookups and hides their review candidates; it does not remove your books."
+                                    />
+                                </div>
+                                <div className="sm:col-span-2">
                                     <Button type="submit" variant="primary" processing={processing}>
                                         Save settings
                                     </Button>
@@ -200,13 +258,7 @@ export default function Index({ settings, libraries, providers, account }: Props
                                         </span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
-                                        <ActionButton
-                                            size="sm"
-                                            href={`/libraries/${library.id}/scans`}
-                                            aria-label={`Scan ${library.name} now`}
-                                        >
-                                            Scan now
-                                        </ActionButton>
+                                        <LibraryScanMenu library={library} onFull={() => setFullScan(library)} />
                                         <Button
                                             size="sm"
                                             onClick={() => setEditing(library)}
@@ -343,6 +395,51 @@ export default function Index({ settings, libraries, providers, account }: Props
                 title={`Edit ${editing?.name ?? 'library'}`}
             >
                 {editing && <LibraryForm library={editing} onClose={() => setEditing(null)} />}
+            </Dialog>
+
+            <Dialog
+                open={fullScan !== null}
+                onClose={() => setFullScan(null)}
+                title={`Full scan: ${fullScan?.name ?? 'library'}`}
+            >
+                {fullScan && (
+                    <Form
+                        action={`/libraries/${fullScan.id}/scans`}
+                        method="post"
+                        disableWhileProcessing
+                        options={{ preserveScroll: true }}
+                        onSuccess={() => setFullScan(null)}
+                        className="flex flex-col gap-4"
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <input type="hidden" name="mode" value="full" />
+                                <p className="measure text-muted">
+                                    Scan the library, then choose which expensive operations to repeat.
+                                </p>
+                                <Checkbox
+                                    name="rehash"
+                                    defaultChecked
+                                    label="Rehash all releases"
+                                    hint="Read every release again, including those already hashed. Missing and quarantined releases are skipped."
+                                />
+                                <Checkbox
+                                    name="metadata"
+                                    defaultChecked
+                                    label="Look up metadata again"
+                                    hint="Query enabled providers for every series, including matched and reviewed series."
+                                />
+                                {errors.actions && <p className="text-danger">{errors.actions}</p>}
+                                <div className="flex flex-wrap justify-end gap-2">
+                                    <Button onClick={() => setFullScan(null)}>Cancel</Button>
+                                    <Button type="submit" variant="primary" processing={processing}>
+                                        Start full scan
+                                    </Button>
+                                </div>
+                            </>
+                        )}
+                    </Form>
+                )}
             </Dialog>
         </>
     );

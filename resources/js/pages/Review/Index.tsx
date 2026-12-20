@@ -46,6 +46,7 @@ function Candidate({ candidate, best }: { candidate: Preview; best: boolean }) {
                     {candidate.provider === 'comicinfo'
                         ? 'ComicInfo.xml'
                         : `${candidate.provider} #${candidate.external_id}`}
+                    {candidate.enrichment_only ? ' - Enrichment only' : ''}
                 </span>
             </div>
 
@@ -119,9 +120,9 @@ function Candidate({ candidate, best }: { candidate: Preview; best: boolean }) {
                     variant={best ? 'primary' : 'secondary'}
                     size="sm"
                     href={`/candidates/${candidate.id}/acceptance`}
-                    aria-label={`Accept ${candidate.title}`}
+                    aria-label={`${candidate.enrichment_only ? 'Apply enrichment to' : 'Accept'} ${candidate.title}`}
                 >
-                    Accept
+                    {candidate.enrichment_only ? 'Apply enrichment' : 'Accept'}
                 </ActionButton>
                 <ActionButton
                     variant="ghost"
@@ -158,7 +159,7 @@ export default function Index({ groups, unmatched }: Props) {
         <>
             <PageHeader
                 title="Review"
-                description="Compare the available fields before accepting. Providers may return more details when linked. Manage locks on the series page."
+                description="Showing the top three candidates per series. Check the source and compare fields before accepting. Providers may return more details when linked. Manage locks on the series page."
             />
 
             {groups.length === 0 && unmatched.length === 0 && (

@@ -17,6 +17,21 @@ import (
 
 const autoLinkMargin = 0.1
 
+func Enabled(ctx context.Context, provider Source) (string, bool, error) {
+	if provider.NSFW() {
+		settings, err := models.Settings(ctx)
+		if err != nil || !settings.NSFWEnabled {
+			return "", false, err
+		}
+	}
+
+	key, enabled, err := APIKey(ctx, provider.Name())
+	if provider.NeedsKey() && key == "" {
+		enabled = false
+	}
+	return key, enabled, err
+}
+
 func APIKey(ctx context.Context, provider string) (string, bool, error) {
 	cred, err := model.Query[models.ProviderCredential]().WhereEq("provider", provider).First(ctx)
 	if _, missing := errors.AsType[*db.NotFoundError](err); missing {
@@ -29,10 +44,38 @@ func APIKey(ctx context.Context, provider string) (string, bool, error) {
 	return cred.Key(), cred.Enabled, nil
 }
 
+func Role(ctx context.Context, provider Source) (string, error) {
+	if !provider.ConfigurableRole() {
+		return "", nil
+	}
+	cred, err := model.Query[models.ProviderCredential]().WhereEq("provider", provider.Name()).First(ctx)
+	if _, missing := errors.AsType[*db.NotFoundError](err); missing {
+		return "enrichment", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if cred.Mode == "" {
+		return "enrichment", nil
+	}
+	return cred.Mode, nil
+}
+
+func IsEnrichment(ctx context.Context, provider Source) (bool, error) {
+	if provider.EnrichmentOnly() {
+		return true, nil
+	}
+	if !provider.ConfigurableRole() {
+		return false, nil
+	}
+	role, err := Role(ctx, provider)
+	return role != "matching", err
+}
+
 // Uncertain matches only ever become review candidates; a series is linked
 // without a person only when auto-linking is on and one candidate clearly wins...
-func FindCandidates(ctx context.Context, provider Provider, series *models.Series) ([]models.MetadataCandidate, error) {
-	key, enabled, err := APIKey(ctx, provider.Name())
+func FindCandidates(ctx context.Context, provider Provider, series *models.Series, registries ...*Registry) ([]models.MetadataCandidate, error) {
+	key, enabled, err := Enabled(ctx, provider)
 	if err != nil || !enabled {
 		return nil, err
 	}
@@ -70,26 +113,30 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 	if err != nil {
 		return stored, err
 	}
-	if winner, ok := clearWinner(stored, settings); ok {
-		return stored, Accept(ctx, provider, &winner)
+	enrich, err := IsEnrichment(ctx, provider)
+	if err != nil {
+		return stored, err
+	}
+	if winner, ok := clearWinner(stored, settings); ok && !enrich && series.MatchState != models.Matched {
+		return stored, Accept(ctx, provider, &winner, registries...)
 	}
 
 	return stored, nil
 }
 
-func Accept(ctx context.Context, provider Source, candidate *models.MetadataCandidate) error {
+func Accept(ctx context.Context, provider Source, candidate *models.MetadataCandidate, registries ...*Registry) error {
 	if candidate.Provider != provider.Name() || candidate.Status != models.CandidatePending {
 		return ErrLookup
 	}
 	if candidate.Provider == "comicinfo" && !strings.HasPrefix(candidate.ExternalID, strconv.FormatInt(candidate.SeriesID, 10)+":") {
 		return ErrLookup
 	}
-	key, enabled, err := APIKey(ctx, provider.Name())
+	key, enabled, err := Enabled(ctx, provider)
 	if err != nil {
 		return err
 	}
 	if !enabled {
-		return ErrDisabled
+		return ErrProviderDisabled
 	}
 	details, err := provider.Details(ctx, key, candidate.ExternalID)
 	if err != nil {
@@ -112,18 +159,52 @@ func Accept(ctx context.Context, provider Source, candidate *models.MetadataCand
 		if err != nil {
 			return err
 		}
-		if err := apply(ctx, &series, provider, details); err != nil {
+		enrich, err := IsEnrichment(ctx, provider)
+		if err != nil {
 			return err
 		}
-		if _, err := model.Query[models.MetadataCandidate]().
-			WhereEq("series_id", series.ID).
-			WhereEq("status", models.CandidatePending).
-			WhereNe("id", candidate.ID).
-			Update(ctx, db.Values{"status": models.CandidateRejected}); err != nil {
+		if err := apply(ctx, &series, provider, details, enrich); err != nil {
 			return err
+		}
+		if !enrich {
+			registry := NewRegistry(provider)
+			if len(registries) > 0 {
+				registry = registries[0]
+			}
+			pending, err := model.Query[models.MetadataCandidate]().
+				WhereEq("series_id", series.ID).
+				WhereEq("status", models.CandidatePending).
+				WhereNe("id", candidate.ID).
+				Get(ctx)
+			if err != nil {
+				return err
+			}
+			var reject []int64
+			for _, other := range pending {
+				competitor, err := registry.Get(other.Provider)
+				if err != nil {
+					return err
+				}
+				enrichment, err := IsEnrichment(ctx, competitor)
+				if err != nil {
+					return err
+				}
+				if !enrichment {
+					reject = append(reject, other.ID)
+				}
+			}
+			if len(reject) > 0 {
+				if _, err := model.Query[models.MetadataCandidate]().WhereIn("id", reject).
+					Update(ctx, db.Values{"status": models.CandidateRejected}); err != nil {
+					return err
+				}
+			}
 		}
 
-		return model.Update(ctx, candidate, db.Values{"status": models.CandidateAccepted})
+		if err := model.Update(ctx, candidate, db.Values{"status": models.CandidateAccepted}); err != nil {
+			return err
+		}
+		return settleState(ctx, &series)
 	})
 }
 
@@ -139,28 +220,31 @@ func Reject(ctx context.Context, candidate *models.MetadataCandidate) error {
 	return settleState(ctx, &series)
 }
 
-func apply(ctx context.Context, series *models.Series, provider Source, d Details) error {
+func apply(ctx context.Context, series *models.Series, provider Source, d Details, enrich bool) error {
 	locks, err := SeriesLocks(ctx, series.ID)
 	if err != nil {
 		return err
 	}
-	values := db.Values{
-		"match_state":  models.Matched,
-		"provider":     provider.Name(),
-		"provider_id":  d.ExternalID,
-		"provider_url": nullable(d.URL),
+	values := db.Values{}
+	if !enrich {
+		values["match_state"] = models.Matched
+		values["provider"] = provider.Name()
+		values["provider_id"] = d.ExternalID
+		values["provider_url"] = nullable(d.URL)
 	}
-	if !locks.Description && d.Description != "" {
+	if !locks.Description && d.Description != "" && (!enrich || series.Description == nil) {
 		values["description"] = d.Description
 	}
-	if !locks.Year && d.Year != 0 {
+	if !locks.Year && d.Year != 0 && (!enrich || series.Year == nil) {
 		values["year"] = d.Year
 	}
-	if !locks.Status && d.Status != "" {
+	if !locks.Status && d.Status != "" && (!enrich || series.Status == nil) {
 		values["status"] = d.Status
 	}
-	if err := model.Update(ctx, series, values); err != nil {
-		return err
+	if len(values) > 0 {
+		if err := model.Update(ctx, series, values); err != nil {
+			return err
+		}
 	}
 
 	if locks.Tags {

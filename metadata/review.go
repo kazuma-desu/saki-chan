@@ -12,8 +12,9 @@ import (
 
 type Preview struct {
 	models.MetadataCandidate
-	Explanation Explanation `json:"explanation"`
-	Changes     []Change    `json:"changes"`
+	EnrichmentOnly bool        `json:"enrichment_only"`
+	Explanation    Explanation `json:"explanation"`
+	Changes        []Change    `json:"changes"`
 }
 
 type Change struct {
@@ -30,7 +31,7 @@ type snapshot struct {
 	Creators []Person `json:"creators"`
 }
 
-func Previews(ctx context.Context, candidates []models.MetadataCandidate) ([]Preview, error) {
+func Previews(ctx context.Context, candidates []models.MetadataCandidate, registry *Registry) ([]Preview, error) {
 	ids := make([]int64, len(candidates))
 	seriesIDs := make([]int64, len(candidates))
 	for i, c := range candidates {
@@ -53,8 +54,29 @@ func Previews(ctx context.Context, candidates []models.MetadataCandidate) ([]Pre
 		payloads[row.ID] = row.Payload.V
 	}
 	result := make([]Preview, 0, len(candidates))
+	modes := make(map[string]bool)
 	for _, c := range candidates {
-		result = append(result, preview(c, payloads[c.ID], locks[c.SeriesID]))
+		enrich, ok := modes[c.Provider]
+		if !ok {
+			source, err := registry.Get(c.Provider)
+			if err != nil {
+				return nil, err
+			}
+			enrich, err = IsEnrichment(ctx, source)
+			if err != nil {
+				return nil, err
+			}
+			modes[c.Provider] = enrich
+		}
+		fields := locks[c.SeriesID]
+		if enrich {
+			fields.Description = fields.Description || c.Series.Description != nil
+			fields.Year = fields.Year || c.Series.Year != nil
+			fields.Status = fields.Status || c.Series.Status != nil
+		}
+		p := preview(c, payloads[c.ID], fields)
+		p.EnrichmentOnly = enrich
+		result = append(result, p)
 	}
 	return result, nil
 }

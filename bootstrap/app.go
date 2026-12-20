@@ -16,6 +16,7 @@ import (
 	"app/database/seeders"
 	"app/jobs"
 	"app/listeners"
+	"app/metadata"
 	"app/models"
 	"app/profile"
 	"app/resources"
@@ -79,7 +80,11 @@ func share(r *web.Request) (inertia.Props, error) {
 	if err != nil {
 		return nil, err
 	}
-	reviewCount, err := model.Query[models.MetadataCandidate]().WhereEq("status", models.CandidatePending).Count(r)
+	providers, err := metadata.VisibleNames(r, services.From(r).Metadata)
+	if err != nil {
+		return nil, err
+	}
+	reviewCount, err := model.Query[models.MetadataCandidate]().WhereEq("status", models.CandidatePending).WhereIn("provider", providers).Count(r)
 	if err != nil {
 		return nil, err
 	}

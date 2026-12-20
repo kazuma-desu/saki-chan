@@ -9,9 +9,51 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/model"
 
+	"app/metadata"
 	"app/models"
+	"app/services"
 	"app/tests"
 )
+
+func TestEnrichmentPreviewAndAcceptanceRespectLocalFields(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	ctx := client.Context()
+	settings, err := models.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(ctx, &settings, db.Values{"nsfw_enabled": true}); err != nil {
+		t.Fatal(err)
+	}
+	series := seriesNamed(t, client, "Paper Lanterns")
+	if err := model.Update(ctx, &series, db.Values{"description": "My notes"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := metadata.SaveLocks(ctx, series.ID, metadata.Locks{Year: true}); err != nil {
+		t.Fatal(err)
+	}
+	provider := &adultProvider{}
+	services.From(ctx).Metadata = metadata.NewRegistry(provider)
+	details, err := provider.Details(ctx, "", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := metadata.Suggest(ctx, &series, details, provider.Name()); err != nil {
+		t.Fatal(err)
+	}
+	client.Get("/review").AssertOK().AssertProp("groups.0.candidates.0.enrichment_only", true).
+		AssertProp("groups.0.candidates.0.changes.0.locked", true).
+		AssertProp("groups.0.candidates.0.changes.1.locked", true)
+	c, err := model.Query[models.MetadataCandidate]().WhereEq("series_id", series.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := metadata.Accept(ctx, provider, &c); err != nil {
+		t.Fatal(err)
+	}
+	client.AssertDatabaseHas("series", db.Values{"id": series.ID, "description": "My notes", "year": nil, "provider_id": nil})
+	client.AssertDatabaseHas("tags", db.Values{"name": "color"})
+}
 
 func TestManualLookupPreviewsDetailsAndAcceptanceHonorsSavedLocks(t *testing.T) {
 	client, _ := tests.SignedIn(t)

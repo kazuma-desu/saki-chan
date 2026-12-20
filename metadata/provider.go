@@ -32,6 +32,9 @@ type Source interface {
 	Name() string
 	Label() string
 	NeedsKey() bool
+	NSFW() bool
+	EnrichmentOnly() bool
+	ConfigurableRole() bool
 	Details(ctx context.Context, apiKey, externalID string) (Details, error)
 }
 
@@ -41,6 +44,8 @@ type Provider interface {
 }
 
 var ErrUnknownProvider = errors.New("unknown metadata provider")
+
+var ErrProviderDisabled = errors.New("metadata provider is disabled")
 
 type Registry struct {
 	providers []Source

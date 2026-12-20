@@ -56,6 +56,24 @@ func TestSettingsAndLibrariesCanBeChanged(t *testing.T) {
 	client.AssertModelMissing(&lib)
 }
 
+func TestNSFWFeaturesRequireAnExplicitSetting(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	client.Get("/settings").AssertOK().AssertInertia("Settings/Index").
+		AssertProp("settings.nsfw_enabled", false)
+
+	client.From("/settings").Put("/settings", url.Values{
+		"naming_template": {"{series}/{series} {volume}"}, "default_scan_interval": {"60"},
+		"auto_link_threshold": {"0.97"}, "nsfw_enabled": {"1"},
+	}).AssertRedirect("/settings")
+	client.AssertDatabaseHas("app_settings", db.Values{"nsfw_enabled": true})
+
+	client.From("/settings").Put("/settings", url.Values{
+		"naming_template": {"{series}/{series} {volume}"}, "default_scan_interval": {"60"},
+		"auto_link_threshold": {"0.97"}, "nsfw_enabled": {"0"},
+	}).AssertRedirect("/settings")
+	client.AssertDatabaseHas("app_settings", db.Values{"nsfw_enabled": false})
+}
+
 func TestTheAccountNeedsTheCurrentPassword(t *testing.T) {
 	client, user := tests.SignedIn(t)
 

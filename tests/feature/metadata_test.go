@@ -160,3 +160,37 @@ func TestAProviderOutageFailsTheRunForRetry(t *testing.T) {
 	client.AssertDatabaseHas("job_attempts", db.Values{"job_run_id": run.ID, "status": "failed"})
 	client.AssertDatabaseHas("series", db.Values{"id": series.ID, "match_state": "unmatched"})
 }
+
+func TestReviewShowsThreeHighestCandidatesPerSeries(t *testing.T) {
+	client, _ := tests.SignedIn(t)
+	first := seriesNamed(t, client, "Paper Lanterns")
+	second := seriesNamed(t, client, "Clockwork Garden")
+	var candidates []models.MetadataCandidate
+	for i, score := range []float64{0.2, 0.9, 0.6, 0.9, 0.8, 0.1} {
+		candidate := models.MetadataCandidate{
+			SeriesID: first.ID, Provider: "mangaupdates", ExternalID: fmt.Sprint(i),
+			Title: fmt.Sprintf("Candidate %d", i), Confidence: score, Status: models.CandidatePending,
+		}
+		if err := model.Create(client.Context(), &candidate); err != nil {
+			t.Fatal(err)
+		}
+		candidates = append(candidates, candidate)
+	}
+	other := models.MetadataCandidate{
+		SeriesID: second.ID, Provider: "mangaupdates", ExternalID: "other",
+		Title: "Other", Confidence: 1, Status: models.CandidatePending,
+	}
+	if err := model.Create(client.Context(), &other); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get("/review").AssertOK().AssertInertia("Review/Index").
+		AssertProp("groups.0.candidates.0.id", candidates[1].ID).
+		AssertProp("groups.0.candidates.1.id", candidates[3].ID).
+		AssertProp("groups.0.candidates.2.id", candidates[4].ID).
+		AssertPropMissing("groups.0.candidates.3").
+		AssertProp("groups.1.candidates.0.id", other.ID).
+		AssertPropMissing("groups.1.candidates.1")
+
+	client.AssertDatabaseCount("metadata_candidates", 7)
+}

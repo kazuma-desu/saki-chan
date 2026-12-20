@@ -1,12 +1,14 @@
 package review
 
 import (
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/metadata"
 	"app/models"
+	"app/services"
 )
 
 type Group struct {
@@ -15,8 +17,20 @@ type Group struct {
 }
 
 func Index(r *web.Request) *web.Response {
+	registry := services.From(r).Metadata
+	providers, err := metadata.VisibleNames(r, registry)
+	if err != nil {
+		return web.Fail(err)
+	}
 	candidates, err := model.Query[models.MetadataCandidate]().
 		WhereEq("status", models.CandidatePending).
+		WhereIn("provider", providers).
+		WhereRaw(`(select count(*) from metadata_candidates ranked
+			where ranked.series_id = metadata_candidates.series_id
+			and ranked.status = ? and ranked.provider in (?)
+			and (ranked.confidence > metadata_candidates.confidence
+				or (ranked.confidence = metadata_candidates.confidence and ranked.id < metadata_candidates.id))) < ?`,
+			models.CandidatePending, db.In(providers), 3).
 		With("series.tags", "series.creators").
 		OrderBy("series_id").
 		OrderByDesc("confidence").
@@ -27,7 +41,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	previews, err := metadata.Previews(r, candidates)
+	previews, err := metadata.Previews(r, candidates, registry)
 	if err != nil {
 		return web.Fail(err)
 	}

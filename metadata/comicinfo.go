@@ -24,9 +24,12 @@ import (
 
 type ComicInfo struct{}
 
-func (ComicInfo) Name() string   { return "comicinfo" }
-func (ComicInfo) Label() string  { return "ComicInfo.xml" }
-func (ComicInfo) NeedsKey() bool { return false }
+func (ComicInfo) Name() string           { return "comicinfo" }
+func (ComicInfo) Label() string          { return "ComicInfo.xml" }
+func (ComicInfo) NeedsKey() bool         { return false }
+func (ComicInfo) NSFW() bool             { return false }
+func (ComicInfo) EnrichmentOnly() bool   { return false }
+func (ComicInfo) ConfigurableRole() bool { return false }
 
 func (ComicInfo) Details(ctx context.Context, _ string, id string) (Details, error) {
 	part, _, ok := strings.Cut(id, ":")

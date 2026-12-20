@@ -49,7 +49,7 @@ func Store(r *web.Request) *web.Response {
 		err = metadata.Suggest(r, &series, details, provider.Name())
 	}
 	switch {
-	case errors.Is(err, metadata.ErrDisabled):
+	case errors.Is(err, metadata.ErrProviderDisabled):
 		return web.Invalid("provider", "Enable this provider in Settings first.")
 	case errors.Is(err, metadata.ErrLookup):
 		if form.Provider == "comicinfo" {

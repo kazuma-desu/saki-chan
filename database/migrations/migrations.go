@@ -15,6 +15,8 @@ var All = []db.Migration{
 	{Name: "2026_12_15_000001_create_catalog_tables", Run: createCatalogTables},
 	{Name: "2026_12_15_000002_create_reading_tables", Run: createReadingTables},
 	{Name: "2026_12_15_000003_create_operations_tables", Run: createOperationsTables},
+	{Name: "2026_12_16_000000_add_nsfw_to_settings", Run: addNSFWToSettings},
+	{Name: "2026_12_16_000001_add_mode_to_provider_credentials", Run: addModeToProviderCredentials},
 	{Name: "2026_12_20_000000_preserve_creator_roles", Run: preserveCreatorRoles},
 	{Name: "2026_12_20_000001_add_scan_fingerprint_to_releases", Run: addScanFingerprintToReleases},
 	{Name: "2026_12_20_000010_create_metadata_locks", Run: createMetadataLocks},

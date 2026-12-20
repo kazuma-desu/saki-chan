@@ -12,10 +12,7 @@ import (
 	"app/models"
 )
 
-var (
-	ErrDisabled = errors.New("metadata provider is disabled")
-	ErrLookup   = errors.New("could not find the requested metadata")
-)
+var ErrLookup = errors.New("could not find the requested metadata")
 
 // A deliberate lookup can reopen a dismissed result, but never auto-links it.
 func Suggest(ctx context.Context, series *models.Series, d Details, provider string) error {
@@ -49,12 +46,12 @@ func LookupID(ctx context.Context, provider Source, id string) (Details, error) 
 	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
 		return Details{}, ErrLookup
 	}
-	key, enabled, err := APIKey(ctx, provider.Name())
+	key, enabled, err := Enabled(ctx, provider)
 	if err != nil {
 		return Details{}, err
 	}
 	if !enabled {
-		return Details{}, ErrDisabled
+		return Details{}, ErrProviderDisabled
 	}
 	d, err := provider.Details(ctx, key, id)
 	if err != nil || d.ExternalID != id {
