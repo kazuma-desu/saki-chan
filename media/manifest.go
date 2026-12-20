@@ -80,51 +80,32 @@ func ContentType(name string) string {
 }
 
 func Pages(p string, kind Kind, limits Limits) ([]Page, error) {
-	if kind == KindArchive {
-		return archivePages(p, limits)
+	m, err := openManifest(p, kind, limits)
+	if err != nil {
+		return nil, err
 	}
-
-	return directoryPages(p, limits)
+	defer m.Close()
+	return m.pages, nil
 }
 
 // OpenPage streams one page without extracting anything to disk; the reader is
 // capped at the manifest size so a lying archive header cannot inflate it.
 func OpenPage(p string, kind Kind, index int, limits Limits) (io.ReadCloser, Page, error) {
-	pages, err := Pages(p, kind, limits)
+	m, err := openManifest(p, kind, limits)
 	if err != nil {
 		return nil, Page{}, err
 	}
-	if index < 0 || index >= len(pages) {
+	if index < 0 || index >= len(m.pages) {
+		m.Close()
 		return nil, Page{}, ErrPageNotFound
 	}
-	page := pages[index]
-
-	if kind == KindDirectory {
-		f, err := openRegular(filepath.Join(p, page.Name))
-		if err != nil {
-			return nil, Page{}, err
-		}
-		return limitedReadCloser(f, f, page.Size), page, nil
-	}
-
-	z, err := openZip(p)
+	page := m.pages[index]
+	rc, err := m.open(page)
 	if err != nil {
+		m.Close()
 		return nil, Page{}, err
 	}
-	for _, f := range z.File {
-		if f.Name != page.Name {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			z.Close()
-			return nil, Page{}, err
-		}
-		return limitedReadCloser(rc, closers{rc, z}, page.Size), page, nil
-	}
-	z.Close()
-
-	return nil, Page{}, ErrPageNotFound
+	return limitedReadCloser(rc, closers{rc, m}, page.Size), page, nil
 }
 
 func directoryPages(dir string, limits Limits) ([]Page, error) {
@@ -153,37 +134,88 @@ func directoryPages(dir string, limits Limits) ([]Page, error) {
 		return nil, fmt.Errorf("%s: too many or too large pages", dir)
 	}
 
-	return ordered(pages), nil
+	return manifests.order(dir, pages), nil
 }
 
-func archivePages(p string, limits Limits) ([]Page, error) {
-	z, err := openZip(p)
+// Keep the validated ZIP and its entries together for one operation. Reopening
+// by path could select a different archive after a concurrent replacement.
+type manifest struct {
+	path    string
+	pages   []Page
+	archive *os.File
+	entries map[string]*zip.File
+}
+
+func (m *manifest) Close() error {
+	if m.archive != nil {
+		return m.archive.Close()
+	}
+	return nil
+}
+
+func (m *manifest) open(page Page) (io.ReadCloser, error) {
+	if m.archive == nil {
+		return openRegular(filepath.Join(m.path, page.Name))
+	}
+	return m.entries[page.Name].Open()
+}
+
+func openManifest(p string, kind Kind, limits Limits) (*manifest, error) {
+	m := &manifest{path: p}
+	if kind != KindArchive {
+		pages, err := directoryPages(p, limits)
+		m.pages = pages
+		return m, err
+	}
+	f, err := openRegular(p)
 	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnsafeArchive, err)
+	}
+	m.archive = f
+	if err := m.readArchive(limits); err != nil {
+		f.Close()
 		return nil, err
 	}
-	defer z.Close()
+	return m, nil
+}
 
-	if len(z.File) > limits.MaxEntries {
-		return nil, fmt.Errorf("%w: %d entries exceeds limit %d", ErrUnsafeArchive, len(z.File), limits.MaxEntries)
+func (m *manifest) readArchive(limits Limits) error {
+	info, err := m.archive.Stat()
+	if err != nil {
+		return err
+	}
+	z, err := zip.NewReader(m.archive, info.Size())
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsafeArchive, err)
 	}
 
+	if len(z.File) > limits.MaxEntries {
+		return fmt.Errorf("%w: %d entries exceeds limit %d", ErrUnsafeArchive, len(z.File), limits.MaxEntries)
+	}
+
+	m.entries = make(map[string]*zip.File, len(z.File))
 	var pages []Page
 	var total uint64
 	for _, f := range z.File {
 		if err := checkEntry(f, limits); err != nil {
-			return nil, err
+			return err
 		}
+		if _, exists := m.entries[f.Name]; exists {
+			return fmt.Errorf("%w: duplicate entry %q", ErrUnsafeArchive, f.Name)
+		}
+		m.entries[f.Name] = f
 		if f.FileInfo().IsDir() || !IsImage(f.Name) || strings.HasPrefix(path.Base(f.Name), ".") || strings.HasPrefix(f.Name, "__MACOSX/") {
 			continue
 		}
 		total += f.UncompressedSize64
 		if total > uint64(limits.MaxTotalSize) {
-			return nil, fmt.Errorf("%w: total size exceeds %d bytes", ErrUnsafeArchive, limits.MaxTotalSize)
+			return fmt.Errorf("%w: total size exceeds %d bytes", ErrUnsafeArchive, limits.MaxTotalSize)
 		}
 		pages = append(pages, Page{Name: f.Name, Size: int64(f.UncompressedSize64)})
 	}
 
-	return ordered(pages), nil
+	m.pages = manifests.order(m.path, pages)
+	return nil
 }
 
 func checkEntry(f *zip.File, limits Limits) error {
@@ -204,18 +236,6 @@ func checkEntry(f *zip.File, limits Limits) error {
 	}
 
 	return nil
-}
-
-func openZip(p string) (*zip.ReadCloser, error) {
-	z, err := zip.OpenReader(p)
-	if err != nil {
-		if z != nil {
-			z.Close()
-		}
-		return nil, fmt.Errorf("%w: %v", ErrUnsafeArchive, err)
-	}
-
-	return z, nil
 }
 
 func ordered(pages []Page) []Page {

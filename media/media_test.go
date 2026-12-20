@@ -85,6 +85,7 @@ func TestUnsafeArchivesAreRejected(t *testing.T) {
 		entries []zipEntry
 		limits  Limits
 	}{
+		"duplicate txt":  {entries: []zipEntry{{name: "notes.txt"}, {name: "notes.txt"}}},
 		"traversal":      {entries: []zipEntry{{name: "../escape.jpg", body: []byte("x")}}},
 		"absolute path":  {entries: []zipEntry{{name: "/etc/passwd.jpg", body: []byte("x")}}},
 		"backslash":      {entries: []zipEntry{{name: "..\\escape.jpg", body: []byte("x")}}},
