@@ -9,20 +9,35 @@ import (
 // Confidence blends the best title similarity (bigram Dice over normalized
 // titles, alt titles included) with a small year agreement adjustment...
 func Confidence(title string, year int, c Candidate) float64 {
-	best := 0.0
+	return Explain(title, year, c).Score
+}
+
+type Explanation struct {
+	MatchedTitle string  `json:"matched_title"`
+	Similarity   float64 `json:"similarity"`
+	YearPoints   int     `json:"year_points"`
+	Score        float64 `json:"score"`
+}
+
+func Explain(title string, year int, c Candidate) Explanation {
+	e := Explanation{MatchedTitle: c.Title}
 	for _, candidateTitle := range append([]string{c.Title}, c.AltTitles...) {
-		best = math.Max(best, similarity(title, candidateTitle))
+		if score := similarity(title, candidateTitle); score > e.Similarity {
+			e.MatchedTitle, e.Similarity = candidateTitle, score
+		}
 	}
 
 	switch {
 	case year == 0 || c.Year == 0:
 	case year == c.Year:
-		best += 0.05
+		e.YearPoints = 5
 	case abs(year-c.Year) > 1:
-		best -= 0.1
+		e.YearPoints = -10
 	}
 
-	return math.Round(math.Max(0, math.Min(1, best))*1000) / 1000
+	best := e.Similarity + float64(e.YearPoints)/100
+	e.Score = math.Round(math.Max(0, math.Min(1, best))*1000) / 1000
+	return e
 }
 
 func similarity(a, b string) float64 {

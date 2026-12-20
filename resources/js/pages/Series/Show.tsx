@@ -9,6 +9,9 @@ import { Dialog } from '@/components/Dialog';
 import { Field, inputClass } from '@/components/Field';
 import { Empty, Panel, Section } from '@/components/Page';
 import { ProgressBar } from '@/components/Progress';
+import { SeriesActions } from '@/components/SeriesActions';
+import { SeriesMetadata } from '@/components/SeriesMetadata';
+import type { MetadataLocks } from '@/components/SeriesMetadata';
 import AppLayout from '@/layouts/AppLayout';
 import { basename, formatBytes, plural, workLabel } from '@/lib/format';
 import type { ReadingProgress, Release, Series, Tag, Work } from '@/types/models';
@@ -29,6 +32,7 @@ interface Props {
     favorite: boolean;
     collections: Membership[];
     pendingCandidates: number;
+    metadataLocks: MetadataLocks;
 }
 
 function ReleaseRow({ release, progress }: { release: Release; progress?: ReadingProgress }) {
@@ -251,6 +255,7 @@ export default function Show({
     favorite,
     collections,
     pendingCandidates,
+    metadataLocks,
 }: Props) {
     const { name } = usePage().props;
     const [editing, setEditing] = useState(false);
@@ -271,7 +276,11 @@ export default function Show({
             <Head title={`${series.title} - ${name}`} />
 
             <header className="flex flex-col gap-6 sm:flex-row">
-                <Cover key={series.id} series={series} className="w-40 shrink-0 self-start sm:w-48" />
+                <Cover
+                    key={`${series.id}:${series.updated_at}`}
+                    series={series}
+                    className="w-40 shrink-0 self-start sm:w-48"
+                />
                 <div className="flex min-w-0 flex-1 flex-col gap-4">
                     <div className="flex flex-col gap-2">
                         <h1 className="font-serif text-3xl leading-tight wrap-anywhere">{series.title}</h1>
@@ -344,6 +353,7 @@ export default function Show({
                             <Pencil aria-hidden className="size-4" />
                             Edit
                         </Button>
+                        <SeriesActions key={series.id} series={series} works={works} />
                         {series.provider_url && (
                             <a
                                 href={series.provider_url}
@@ -367,6 +377,8 @@ export default function Show({
                     </Link>
                 </Panel>
             )}
+
+            <SeriesMetadata key={series.id} seriesId={series.id} locks={metadataLocks} />
 
             <Section title="Releases">
                 {works.length === 0 ? (

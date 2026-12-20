@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/library"
+	"app/metadata"
 	"app/models"
 	"app/profile"
 )
@@ -166,7 +167,12 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	locks, err := metadata.SeriesLocks(r, series.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
 	return inertia.Render("Series/Show", inertia.Props{
+		"metadataLocks":     locks,
 		"series":            series,
 		"tags":              tags,
 		"circles":           circles,

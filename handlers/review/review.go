@@ -5,32 +5,37 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/metadata"
 	"app/models"
 )
 
 type Group struct {
-	Series     models.Series              `json:"series"`
-	Candidates []models.MetadataCandidate `json:"candidates"`
+	Series     models.Series      `json:"series"`
+	Candidates []metadata.Preview `json:"candidates"`
 }
 
 func Index(r *web.Request) *web.Response {
 	candidates, err := model.Query[models.MetadataCandidate]().
 		WhereEq("status", models.CandidatePending).
-		With("series").
+		With("series.tags", "series.creators").
 		OrderBy("series_id").
 		OrderByDesc("confidence").
+		OrderBy("id").
 		Limit(500).
 		Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	previews, err := metadata.Previews(r, candidates)
+	if err != nil {
+		return web.Fail(err)
+	}
 	groups := []Group{}
-	for _, c := range candidates {
+	for i, c := range previews {
 		if len(groups) == 0 || groups[len(groups)-1].Series.ID != c.SeriesID {
-			groups = append(groups, Group{Series: *c.Series})
+			groups = append(groups, Group{Series: *candidates[i].Series})
 		}
-		c.Series = nil
 		groups[len(groups)-1].Candidates = append(groups[len(groups)-1].Candidates, c)
 	}
 

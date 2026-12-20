@@ -17,7 +17,7 @@ func New(env *config.Env, app *laravel.App) Services {
 	return Services{
 		Metadata: metadata.NewRegistry(metadata.MangaUpdates{
 			BaseURL: env.String("MANGAUPDATES_URL", "https://api.mangaupdates.com/v1"),
-		}),
+		}, metadata.ComicInfo{}),
 	}
 }
 

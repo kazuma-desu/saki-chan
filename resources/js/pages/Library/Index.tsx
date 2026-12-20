@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Button, buttonClass } from '@/components/Button';
 import { Checkbox, inputClass } from '@/components/Field';
+import { LibraryBulkEdit } from '@/components/LibraryBulkEdit';
 import { Empty, PageHeader } from '@/components/Page';
 import { Pagination } from '@/components/Pagination';
 import { SeriesCard, SeriesGrid } from '@/components/SeriesCard';
@@ -82,13 +83,16 @@ export default function Index({ series, filters, tags, languages }: Props) {
                 title={filters.artist || 'Library'}
                 description={`${formatNumber(series.total)} series`}
                 actions={
-                    filters.artist ? (
-                        <Button onClick={() => apply({ artist: '' })}>Clear artist</Button>
-                    ) : (
-                        <Link href="/artists" className={buttonClass()}>
-                            Browse artists
-                        </Link>
-                    )
+                    <>
+                        <LibraryBulkEdit series={series.data} />
+                        {filters.artist ? (
+                            <Button onClick={() => apply({ artist: '' })}>Clear artist</Button>
+                        ) : (
+                            <Link href="/artists" className={buttonClass()}>
+                                Browse artists
+                            </Link>
+                        )}
+                    </>
                 }
             />
 

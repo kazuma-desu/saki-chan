@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -40,11 +42,6 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 		return nil, err
 	}
 
-	year := 0
-	if series.Year != nil {
-		year = *series.Year
-	}
-
 	var stored []models.MetadataCandidate
 	for _, c := range found {
 		candidate, _, err := model.FirstOrCreate[models.MetadataCandidate](ctx,
@@ -52,7 +49,7 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 			db.Values{
 				"title":      c.Title,
 				"year":       nullableYear(c.Year),
-				"confidence": Confidence(series.Title, year, c),
+				"confidence": Confidence(series.Title, value(series.Year), c),
 				"payload": db.NewJSON(models.CandidatePayload{
 					AltTitles: c.AltTitles, Description: c.Description, Type: c.Type, URL: c.URL, CoverURL: c.CoverURL,
 				}),
@@ -80,17 +77,37 @@ func FindCandidates(ctx context.Context, provider Provider, series *models.Serie
 	return stored, nil
 }
 
-func Accept(ctx context.Context, provider Provider, candidate *models.MetadataCandidate) error {
-	key, _, err := APIKey(ctx, provider.Name())
+func Accept(ctx context.Context, provider Source, candidate *models.MetadataCandidate) error {
+	if candidate.Provider != provider.Name() || candidate.Status != models.CandidatePending {
+		return ErrLookup
+	}
+	if candidate.Provider == "comicinfo" && !strings.HasPrefix(candidate.ExternalID, strconv.FormatInt(candidate.SeriesID, 10)+":") {
+		return ErrLookup
+	}
+	key, enabled, err := APIKey(ctx, provider.Name())
 	if err != nil {
 		return err
+	}
+	if !enabled {
+		return ErrDisabled
 	}
 	details, err := provider.Details(ctx, key, candidate.ExternalID)
 	if err != nil {
 		return err
 	}
+	if details.ExternalID != candidate.ExternalID {
+		return ErrLookup
+	}
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
+		if err := lockSeries(ctx, candidate.SeriesID); err != nil {
+			return err
+		}
+		pending, err := model.Query[models.MetadataCandidate]().WhereEq("id", candidate.ID).
+			WhereEq("status", models.CandidatePending).Exists(ctx)
+		if err != nil || !pending {
+			return err
+		}
 		series, err := model.Find[models.Series](ctx, candidate.SeriesID)
 		if err != nil {
 			return err
@@ -122,26 +139,36 @@ func Reject(ctx context.Context, candidate *models.MetadataCandidate) error {
 	return settleState(ctx, &series)
 }
 
-func apply(ctx context.Context, series *models.Series, provider Provider, d Details) error {
+func apply(ctx context.Context, series *models.Series, provider Source, d Details) error {
+	locks, err := SeriesLocks(ctx, series.ID)
+	if err != nil {
+		return err
+	}
 	values := db.Values{
 		"match_state":  models.Matched,
 		"provider":     provider.Name(),
 		"provider_id":  d.ExternalID,
 		"provider_url": nullable(d.URL),
 	}
-	if d.Description != "" {
+	if !locks.Description && d.Description != "" {
 		values["description"] = d.Description
 	}
-	if d.Year != 0 {
+	if !locks.Year && d.Year != 0 {
 		values["year"] = d.Year
 	}
-	if d.Status != "" {
+	if !locks.Status && d.Status != "" {
 		values["status"] = d.Status
 	}
 	if err := model.Update(ctx, series, values); err != nil {
 		return err
 	}
 
+	if locks.Tags {
+		d.Tags = nil
+	}
+	if locks.Creators {
+		d.Creators = nil
+	}
 	for _, name := range d.Tags {
 		tag, _, err := model.FirstOrCreate[models.Tag](ctx, db.Values{"name": name}, nil)
 		if err != nil {

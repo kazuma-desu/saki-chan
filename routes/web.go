@@ -23,6 +23,8 @@ import (
 	"app/handlers/jobretries"
 	"app/handlers/jobruns"
 	"app/handlers/libraries"
+	"app/handlers/metadatacandidates"
+	"app/handlers/metadatalocks"
 	"app/handlers/onboarding"
 	"app/handlers/onboardingcompletions"
 	"app/handlers/operations"
@@ -41,7 +43,10 @@ import (
 	"app/handlers/review"
 	"app/handlers/scans"
 	"app/handlers/series"
+	"app/handlers/seriesedits"
 	"app/handlers/seriesmatches"
+	"app/handlers/seriesmerges"
+	"app/handlers/seriessplits"
 	"app/handlers/sessions"
 	"app/handlers/settings"
 	"app/profile"
@@ -110,8 +115,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 	reading.Get("/library", series.Index).Name("library.index")
 	reading.Get("/artists", artists.Index).Name("artists.index")
 	reading.Get("/series/{series}", series.Show).Name("series.show").Where("series", routing.Number)
+	reading.Put("/series/bulk", seriesedits.Update).Name("series.bulk")
+	reading.Post("/series/{series}/merges", seriesmerges.Store).Name("series.merges.store").Where("series", routing.Number)
+	reading.Post("/series/{series}/splits", seriessplits.Store).Name("series.splits.store").Where("series", routing.Number)
+	reading.Post("/series/{series}/cover", covers.Store).Name("series.cover.store").Where("series", routing.Number)
+	reading.Delete("/series/{series}/cover", covers.Destroy).Name("series.cover.destroy").Where("series", routing.Number)
 	reading.Put("/series/{series}", series.Update).Name("series.update").Where("series", routing.Number)
 	reading.Post("/series/{series}/matches", seriesmatches.Store).Name("series.match").Where("series", routing.Number)
+	reading.Post("/series/{series}/metadata-candidates", metadatacandidates.Store).Name("series.metadata-candidates.store").Where("series", routing.Number)
+	reading.Put("/series/{series}/metadata-locks", metadatalocks.Update).Name("series.metadata-locks.update").Where("series", routing.Number)
 	reading.Post("/series/{series}/favorite", favorites.Store).Name("series.favorite").Where("series", routing.Number)
 	reading.Delete("/series/{series}/favorite", favorites.Destroy).Name("series.unfavorite").Where("series", routing.Number)
 	reading.Get("/releases/{release}/read", reader.Show).Name("releases.read").Where("release", routing.Number)

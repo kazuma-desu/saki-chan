@@ -3,7 +3,6 @@ package metadata
 import (
 	"context"
 	"errors"
-	"slices"
 )
 
 type Candidate struct {
@@ -29,31 +28,45 @@ type Details struct {
 	Creators []Person
 }
 
-type Provider interface {
+type Source interface {
 	Name() string
 	Label() string
 	NeedsKey() bool
-	Search(ctx context.Context, apiKey, query string) ([]Candidate, error)
 	Details(ctx context.Context, apiKey, externalID string) (Details, error)
+}
+
+type Provider interface {
+	Source
+	Search(ctx context.Context, apiKey, query string) ([]Candidate, error)
 }
 
 var ErrUnknownProvider = errors.New("unknown metadata provider")
 
 type Registry struct {
-	providers []Provider
+	providers []Source
 }
 
-func NewRegistry(providers ...Provider) *Registry {
+func NewRegistry(providers ...Source) *Registry {
 	return &Registry{providers: providers}
 }
 
 func DefaultRegistry() *Registry {
-	return NewRegistry(MangaUpdates{BaseURL: "https://api.mangaupdates.com/v1"})
+	return NewRegistry(MangaUpdates{BaseURL: "https://api.mangaupdates.com/v1"}, ComicInfo{})
 }
 
-func (r *Registry) All() []Provider { return slices.Clone(r.providers) }
+// All lists providers for background title searches and their settings.
+// Sidecars are requested explicitly for a single series, never by title.
+func (r *Registry) All() []Provider {
+	var providers []Provider
+	for _, source := range r.providers {
+		if p, ok := source.(Provider); ok {
+			providers = append(providers, p)
+		}
+	}
+	return providers
+}
 
-func (r *Registry) Get(name string) (Provider, error) {
+func (r *Registry) Get(name string) (Source, error) {
 	for _, p := range r.providers {
 		if p.Name() == name {
 			return p, nil
