@@ -15,7 +15,8 @@ import (
 )
 
 type Upload struct {
-	File *web.Upload `json:"file"`
+	File            *web.Upload `json:"file"`
+	RestoreSettings bool        `json:"restore_settings"`
 }
 
 func (f *Upload) Rules() validation.Rules {
@@ -55,11 +56,11 @@ func Import(r *web.Request) *web.Response {
 	}
 	defer f.Close()
 
-	result, err := catalog.Import(r, f)
+	result, err := catalog.ImportWithOptions(r, f, catalog.ImportOptions{RestoreSettings: form.RestoreSettings})
 	if err != nil {
 		return web.Invalid("file", err.Error())
 	}
-	inertia.Flash(r, "toast", fmt.Sprintf("Imported %d libraries, %d series, %d releases and %d profiles.", result.Libraries, result.Series, result.Releases, result.Profiles))
+	inertia.Flash(r, "toast", result.Summary())
 
 	return web.Back()
 }

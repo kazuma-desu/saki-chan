@@ -137,7 +137,7 @@ function Issues({ issues }: { issues: Issue[] }) {
 }
 
 function ImportForm() {
-    const form = useForm<{ file: File | null }>({ file: null });
+    const form = useForm<{ file: File | null; restore_settings: boolean }>({ file: null, restore_settings: false });
     const input = useRef<HTMLInputElement>(null);
 
     function submit(event: FormEvent) {
@@ -159,7 +159,7 @@ function ImportForm() {
             <Field
                 label="Catalog export file"
                 error={form.errors.file}
-                hint="Import merges by library path, series key and release path, so the same file twice changes nothing. Imported releases stay pending until the next hash pass checks them against the disk."
+                hint="Import merges by library path, series key and release path. Local quarantine is preserved. A backup’s quarantine copy is linked only if its contents can be verified on disk."
             >
                 {(control) => (
                     <input
@@ -173,6 +173,14 @@ function ImportForm() {
                     />
                 )}
             </Field>
+            <label className="flex items-start gap-2">
+                <input
+                    type="checkbox"
+                    checked={form.data.restore_settings}
+                    onChange={(event) => form.setData('restore_settings', event.target.checked)}
+                />
+                Replace local naming, scan interval and auto-link settings with the backup’s settings
+            </label>
             {form.progress && <ProgressBar value={form.progress.percentage ?? 0} max={100} label="Upload progress" />}
             <div>
                 <Button type="submit" processing={form.processing} disabled={!form.data.file}>

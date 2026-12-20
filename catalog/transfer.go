@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"time"
+	"unicode/utf8"
 
-	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
@@ -74,17 +75,18 @@ type Series struct {
 }
 
 type Release struct {
-	Library     string  `json:"library"`
-	Path        string  `json:"path"`
-	SeriesKey   string  `json:"series"`
-	WorkKey     string  `json:"work"`
-	Kind        string  `json:"kind"`
-	Size        int64   `json:"size"`
-	ContentHash *string `json:"content_hash"`
-	PagesHash   *string `json:"pages_hash"`
-	PageCount   int     `json:"page_count"`
-	Language    *string `json:"language"`
-	Preferred   bool    `json:"preferred"`
+	QuarantineName string  `json:"quarantine_name,omitempty"`
+	Library        string  `json:"library"`
+	Path           string  `json:"path"`
+	SeriesKey      string  `json:"series"`
+	WorkKey        string  `json:"work"`
+	Kind           string  `json:"kind"`
+	Size           int64   `json:"size"`
+	ContentHash    *string `json:"content_hash"`
+	PagesHash      *string `json:"pages_hash"`
+	PageCount      int     `json:"page_count"`
+	Language       *string `json:"language"`
+	Preferred      bool    `json:"preferred"`
 }
 
 type ReleaseRef struct {
@@ -119,143 +121,50 @@ type Profile struct {
 }
 
 type ImportResult struct {
-	Libraries int `json:"libraries"`
-	Series    int `json:"series"`
-	Releases  int `json:"releases"`
-	Profiles  int `json:"profiles"`
+	Libraries        int      `json:"libraries"`
+	Series           int      `json:"series"`
+	Releases         int      `json:"releases"`
+	Profiles         int      `json:"profiles"`
+	Created          int      `json:"created"`
+	Updated          int      `json:"updated"`
+	Unchanged        int      `json:"unchanged"`
+	Skipped          int      `json:"skipped"`
+	Unresolved       int      `json:"unresolved"`
+	Preserved        int      `json:"preserved_quarantine"`
+	Recovered        int      `json:"recovered_quarantine"`
+	SettingsRestored bool     `json:"settings_restored"`
+	Details          []string `json:"details,omitempty"`
 }
 
-func Export(ctx context.Context, w io.Writer) error {
-	doc, err := build(ctx)
-	if err != nil {
-		return err
+func (r ImportResult) Summary() string {
+	settings := "kept local settings"
+	if r.SettingsRestored {
+		settings = "restored backup settings"
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-
-	return enc.Encode(doc)
+	msg := fmt.Sprintf("Catalog: %d created, %d updated, %d unchanged; %d skipped, %d unresolved references. Quarantine: %d preserved, %d recovered; %s.", r.Created, r.Updated, r.Unchanged, r.Skipped, r.Unresolved, r.Preserved, r.Recovered, settings)
+	if len(r.Details) != 0 {
+		msg += " " + strings.Join(r.Details, "; ")
+	}
+	return msg
 }
 
-func build(ctx context.Context) (Document, error) {
-	doc := Document{Format: "saki-catalog", Version: FormatVersion, ExportedAt: date.Now(ctx)}
-
-	settings, err := models.Settings(ctx)
-	if err != nil {
-		return doc, err
+func (r *ImportResult) skip(reason string, unresolved bool) {
+	r.Skipped++
+	if unresolved {
+		r.Unresolved++
 	}
-	doc.Settings = Settings{settings.NamingTemplate, settings.DefaultScanInterval, settings.AutoLink, settings.AutoLinkThreshold}
-
-	libraries, err := model.Query[models.Library]().OrderBy("id").Get(ctx)
-	if err != nil {
-		return doc, err
+	if len(r.Details) < 5 {
+		r.Details = append(r.Details, reason)
 	}
-	libPath := map[int64]string{}
-	for _, l := range libraries {
-		libPath[l.ID] = l.Path
-		doc.Libraries = append(doc.Libraries, Library{l.Name, l.Path, l.ScanEnabled, l.ScanInterval})
-	}
-
-	series, err := model.Query[models.Series]().With("works", "tags", "circles").OrderBy("id").Get(ctx)
-	if err != nil {
-		return doc, err
-	}
-	seriesKey := map[int64]string{}
-	workKey := map[int64]string{}
-	for _, s := range series {
-		seriesKey[s.ID] = s.Key
-		out := Series{
-			Key: s.Key, Title: s.Title, Description: s.Description, Year: s.Year, Status: s.Status, Language: s.Language,
-			MatchState: s.MatchState, Provider: s.Provider, ProviderID: s.ProviderID, ProviderURL: s.ProviderURL,
-			Tags: []string{}, Circles: []string{}, Works: []Work{},
-		}
-		for _, t := range s.Tags {
-			out.Tags = append(out.Tags, t.Name)
-		}
-		for _, c := range s.Circles {
-			out.Circles = append(out.Circles, c.Name)
-		}
-		for _, w := range s.Works {
-			workKey[w.ID] = w.Key
-			out.Works = append(out.Works, Work{w.Key, w.Kind, w.Number, w.Title})
-		}
-		if out.Credits, err = db.Select[Credit](ctx, "select c.name, cs.role from creators c join creator_series cs on cs.creator_id = c.id where cs.series_id = ? order by c.name", s.ID); err != nil {
-			return doc, err
-		}
-		doc.Series = append(doc.Series, out)
-	}
-
-	releases, err := model.Query[models.Release]().OrderBy("id").Get(ctx)
-	if err != nil {
-		return doc, err
-	}
-	refs := map[int64]ReleaseRef{}
-	for _, r := range releases {
-		refs[r.ID] = ReleaseRef{libPath[r.LibraryID], r.Path}
-		doc.Releases = append(doc.Releases, Release{
-			Library: libPath[r.LibraryID], Path: r.Path, SeriesKey: seriesKey[r.SeriesID], WorkKey: workKey[r.WorkID],
-			Kind: r.Kind, Size: r.Size, ContentHash: r.ContentHash, PagesHash: r.PagesHash, PageCount: r.PageCount,
-			Language: r.Language, Preferred: r.Preferred,
-		})
-	}
-
-	profiles, err := model.Query[models.Profile]().OrderBy("id").Get(ctx)
-	if err != nil {
-		return doc, err
-	}
-	for _, p := range profiles {
-		out, err := exportProfile(ctx, p, seriesKey, refs)
-		if err != nil {
-			return doc, err
-		}
-		doc.Profiles = append(doc.Profiles, out)
-	}
-
-	return doc, nil
 }
 
-func exportProfile(ctx context.Context, p models.Profile, seriesKey map[int64]string, refs map[int64]ReleaseRef) (Profile, error) {
-	out := Profile{Name: p.Name, Color: p.Color, Favorites: []string{}, Progress: []Progress{}, Bookmarks: []Bookmark{}, Collections: []Collection{}}
+type ImportOptions struct{ RestoreSettings bool }
 
-	favorites, err := model.Query[models.Favorite]().WhereEq("profile_id", p.ID).Get(ctx)
-	if err != nil {
-		return out, err
-	}
-	for _, f := range favorites {
-		out.Favorites = append(out.Favorites, seriesKey[f.SeriesID])
-	}
-	progress, err := model.Query[models.ReadingProgress]().WhereEq("profile_id", p.ID).Get(ctx)
-	if err != nil {
-		return out, err
-	}
-	for _, pr := range progress {
-		out.Progress = append(out.Progress, Progress{refs[pr.ReleaseID], pr.Page, pr.Completed})
-	}
-	bookmarks, err := model.Query[models.Bookmark]().WhereEq("profile_id", p.ID).Get(ctx)
-	if err != nil {
-		return out, err
-	}
-	for _, b := range bookmarks {
-		out.Bookmarks = append(out.Bookmarks, Bookmark{refs[b.ReleaseID], b.Page, b.Note})
-	}
-	collections, err := model.Query[models.Collection]().WhereEq("profile_id", p.ID).With("series").Get(ctx)
-	if err != nil {
-		return out, err
-	}
-	for _, c := range collections {
-		col := Collection{Name: c.Name, Series: []string{}}
-		for _, s := range c.Series {
-			col.Series = append(col.Series, s.Key)
-		}
-		out.Collections = append(out.Collections, col)
-	}
-
-	return out, nil
-}
-
-// Import merges by natural keys (library path, series key, release path), so
-// running the same file twice changes nothing; imported releases start as
-// pending so the next hash pass re-verifies them against the disk...
 func Import(ctx context.Context, r io.Reader) (ImportResult, error) {
+	return ImportWithOptions(ctx, r, ImportOptions{})
+}
+
+func ImportWithOptions(ctx context.Context, r io.Reader, opts ImportOptions) (ImportResult, error) {
 	var doc Document
 	if err := json.NewDecoder(io.LimitReader(r, 256<<20)).Decode(&doc); err != nil {
 		return ImportResult{}, fmt.Errorf("read catalog: %w", err)
@@ -266,9 +175,27 @@ func Import(ctx context.Context, r io.Reader) (ImportResult, error) {
 
 	var result ImportResult
 	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if opts.RestoreSettings {
+			s := doc.Settings
+			if strings.TrimSpace(s.NamingTemplate) == "" || utf8.RuneCountInString(s.NamingTemplate) > 255 || s.DefaultScanInterval < 0 || s.DefaultScanInterval > 10080 || s.AutoLinkThreshold < 0.8 || s.AutoLinkThreshold > 1 {
+				return fmt.Errorf("invalid exported catalog settings")
+			}
+			local, err := models.Settings(ctx)
+			if err != nil {
+				return err
+			}
+			if err := update(ctx, &result, &local, db.Values{"naming_template": s.NamingTemplate, "default_scan_interval": s.DefaultScanInterval, "auto_link": s.AutoLink, "auto_link_threshold": s.AutoLinkThreshold}); err != nil {
+				return err
+			}
+			result.SettingsRestored = true
+		}
 		libraries := map[string]models.Library{}
 		for _, l := range doc.Libraries {
-			lib, _, err := model.UpdateOrCreate[models.Library](ctx, db.Values{"path": l.Path},
+			if !filepath.IsAbs(l.Path) || filepath.Clean(l.Path) != l.Path || quarantineComponent(l.Path) {
+				result.skip("invalid library: "+l.Path, false)
+				continue
+			}
+			lib, err := merge[models.Library](ctx, &result, db.Values{"path": l.Path},
 				db.Values{"name": l.Name, "scan_enabled": l.ScanEnabled, "scan_interval": l.ScanInterval})
 			if err != nil {
 				return err
@@ -280,7 +207,7 @@ func Import(ctx context.Context, r io.Reader) (ImportResult, error) {
 		series := map[string]models.Series{}
 		works := map[string]models.Work{}
 		for _, s := range doc.Series {
-			row, err := importSeries(ctx, s, works)
+			row, err := importSeries(ctx, &result, s, works)
 			if err != nil {
 				return err
 			}
@@ -288,34 +215,28 @@ func Import(ctx context.Context, r io.Reader) (ImportResult, error) {
 			result.Series++
 		}
 
-		releases := map[ReleaseRef]int64{}
+		releases := map[ReleaseRef]models.Release{}
 		for _, rel := range doc.Releases {
 			lib, ok := libraries[rel.Library]
 			s, sok := series[rel.SeriesKey]
 			w, wok := works[rel.SeriesKey+"\x00"+rel.WorkKey]
 			if !ok || !sok || !wok {
+				result.skip("release has unknown library, series or work: "+rel.Path, true)
 				continue
 			}
-			status := models.Pending
-			if _, err := os.Lstat(filepath.Join(lib.Path, filepath.FromSlash(rel.Path))); err != nil {
-				status = models.Missing
-			}
-			row, _, err := model.UpdateOrCreate[models.Release](ctx,
-				db.Values{"library_id": lib.ID, "path": rel.Path},
-				db.Values{
-					"series_id": s.ID, "work_id": w.ID, "kind": rel.Kind, "size": rel.Size, "status": status,
-					"content_hash": rel.ContentHash, "pages_hash": rel.PagesHash, "page_count": rel.PageCount,
-					"language": rel.Language, "preferred": rel.Preferred,
-				})
+			row, err := importRelease(ctx, &result, lib, rel, s.ID, w.ID)
 			if err != nil {
 				return err
 			}
-			releases[ReleaseRef{rel.Library, rel.Path}] = row.ID
+			if row.ID == 0 {
+				continue
+			}
+			releases[ReleaseRef{rel.Library, rel.Path}] = row
 			result.Releases++
 		}
 
 		for _, p := range doc.Profiles {
-			if err := importProfile(ctx, p, series, releases); err != nil {
+			if err := importProfile(ctx, &result, p, series, releases); err != nil {
 				return err
 			}
 			result.Profiles++
@@ -323,11 +244,39 @@ func Import(ctx context.Context, r io.Reader) (ImportResult, error) {
 		return nil
 	})
 
-	return result, err
+	if err != nil {
+		return ImportResult{}, err
+	}
+	return result, nil
 }
 
-func importSeries(ctx context.Context, s Series, works map[string]models.Work) (models.Series, error) {
-	row, _, err := model.UpdateOrCreate[models.Series](ctx, db.Values{"key": s.Key}, db.Values{
+func merge[T any](ctx context.Context, result *ImportResult, key, values db.Values) (T, error) {
+	row, created, err := model.FirstOrCreate[T](ctx, key, values)
+	if err == nil {
+		if created {
+			result.Created++
+		} else {
+			err = update(ctx, result, &row, values)
+		}
+	}
+	return row, err
+}
+
+func update[T any](ctx context.Context, result *ImportResult, row *T, values db.Values) error {
+	before := *row
+	if err := model.Update(ctx, row, values); err != nil {
+		return err
+	}
+	if reflect.DeepEqual(before, *row) {
+		result.Unchanged++
+	} else {
+		result.Updated++
+	}
+	return nil
+}
+
+func importSeries(ctx context.Context, result *ImportResult, s Series, works map[string]models.Work) (models.Series, error) {
+	row, err := merge[models.Series](ctx, result, db.Values{"key": s.Key}, db.Values{
 		"title": s.Title, "sort_title": library.SortTitle(s.Title), "description": s.Description, "year": s.Year,
 		"status": s.Status, "language": s.Language, "match_state": s.MatchState,
 		"provider": s.Provider, "provider_id": s.ProviderID, "provider_url": s.ProviderURL,
@@ -337,30 +286,34 @@ func importSeries(ctx context.Context, s Series, works map[string]models.Work) (
 	}
 
 	for _, name := range s.Tags {
-		tag, _, err := model.FirstOrCreate[models.Tag](ctx, db.Values{"name": name}, nil)
+		tag, err := merge[models.Tag](ctx, result, db.Values{"name": name}, nil)
 		if err != nil {
 			return row, err
 		}
-		if _, err := db.Exec(ctx, "insert into series_tag (series_id, tag_id) values (?, ?) on conflict do nothing", row.ID, tag.ID); err != nil {
+		if err := attach(ctx, result, "insert into series_tag (series_id, tag_id) values (?, ?) on conflict do nothing", row.ID, tag.ID); err != nil {
 			return row, err
 		}
 	}
 	for _, name := range s.Circles {
-		circle, _, err := model.FirstOrCreate[models.Circle](ctx, db.Values{"name": name}, nil)
+		circle, err := merge[models.Circle](ctx, result, db.Values{"name": name}, nil)
 		if err != nil {
 			return row, err
 		}
-		if _, err := db.Exec(ctx, "insert into circle_series (circle_id, series_id) values (?, ?) on conflict do nothing", circle.ID, row.ID); err != nil {
+		if err := attach(ctx, result, "insert into circle_series (circle_id, series_id) values (?, ?) on conflict do nothing", circle.ID, row.ID); err != nil {
 			return row, err
 		}
 	}
 	for _, c := range s.Credits {
-		if err := library.AttachCreator(ctx, row.ID, c.Name, c.Role); err != nil {
+		creator, err := merge[models.Creator](ctx, result, db.Values{"name": c.Name}, nil)
+		if err != nil {
+			return row, err
+		}
+		if err := attach(ctx, result, "insert into creator_series (creator_id, series_id, role) values (?, ?, ?) on conflict do nothing", creator.ID, row.ID, c.Role); err != nil {
 			return row, err
 		}
 	}
 	for _, w := range s.Works {
-		work, _, err := model.UpdateOrCreate[models.Work](ctx, db.Values{"series_id": row.ID, "key": w.Key},
+		work, err := merge[models.Work](ctx, result, db.Values{"series_id": row.ID, "key": w.Key},
 			db.Values{"kind": w.Kind, "number": w.Number, "title": w.Title})
 		if err != nil {
 			return row, err
@@ -371,53 +324,73 @@ func importSeries(ctx context.Context, s Series, works map[string]models.Work) (
 	return row, nil
 }
 
-func importProfile(ctx context.Context, p Profile, series map[string]models.Series, releases map[ReleaseRef]int64) error {
-	row, _, err := model.UpdateOrCreate[models.Profile](ctx, db.Values{"name": p.Name}, db.Values{"color": p.Color})
+func importProfile(ctx context.Context, result *ImportResult, p Profile, series map[string]models.Series, releases map[ReleaseRef]models.Release) error {
+	row, err := merge[models.Profile](ctx, result, db.Values{"name": p.Name}, db.Values{"color": p.Color})
 	if err != nil {
 		return err
 	}
 
 	for _, key := range p.Favorites {
 		if s, ok := series[key]; ok {
-			if _, _, err := model.FirstOrCreate[models.Favorite](ctx, db.Values{"profile_id": row.ID, "series_id": s.ID}, nil); err != nil {
+			if _, err := merge[models.Favorite](ctx, result, db.Values{"profile_id": row.ID, "series_id": s.ID}, nil); err != nil {
 				return err
 			}
+		} else {
+			result.skip("favorite references unknown series: "+key, true)
 		}
 	}
 	for _, pr := range p.Progress {
-		id, ok := releases[pr.ReleaseRef]
+		rel, ok := releases[pr.ReleaseRef]
 		if !ok {
+			result.skip("progress references unknown release: "+pr.Path, true)
 			continue
 		}
-		rel, err := model.Find[models.Release](ctx, id)
-		if err != nil {
-			return err
-		}
-		if _, _, err := model.UpdateOrCreate[models.ReadingProgress](ctx, db.Values{"profile_id": row.ID, "release_id": id},
+		if _, err := merge[models.ReadingProgress](ctx, result, db.Values{"profile_id": row.ID, "release_id": rel.ID},
 			db.Values{"series_id": rel.SeriesID, "page": pr.Page, "page_count": rel.PageCount, "completed": pr.Completed}); err != nil {
 			return err
 		}
 	}
 	for _, b := range p.Bookmarks {
-		if id, ok := releases[b.ReleaseRef]; ok {
-			if _, _, err := model.UpdateOrCreate[models.Bookmark](ctx, db.Values{"profile_id": row.ID, "release_id": id, "page": b.Page}, db.Values{"note": b.Note}); err != nil {
+		if rel, ok := releases[b.ReleaseRef]; ok {
+			if _, err := merge[models.Bookmark](ctx, result, db.Values{"profile_id": row.ID, "release_id": rel.ID, "page": b.Page}, db.Values{"note": b.Note}); err != nil {
 				return err
 			}
+		} else {
+			result.skip("bookmark references unknown release: "+b.Path, true)
 		}
 	}
 	for _, c := range p.Collections {
-		col, _, err := model.FirstOrCreate[models.Collection](ctx, db.Values{"profile_id": row.ID, "name": c.Name}, nil)
+		col, err := merge[models.Collection](ctx, result, db.Values{"profile_id": row.ID, "name": c.Name}, nil)
 		if err != nil {
 			return err
 		}
 		for _, key := range c.Series {
 			if s, ok := series[key]; ok {
-				if _, err := db.Exec(ctx, "insert into collection_series (collection_id, series_id) values (?, ?) on conflict do nothing", col.ID, s.ID); err != nil {
+				if err := attach(ctx, result, "insert into collection_series (collection_id, series_id) values (?, ?) on conflict do nothing", col.ID, s.ID); err != nil {
 					return err
 				}
+			} else {
+				result.skip("collection references unknown series: "+key, true)
 			}
 		}
 	}
 
+	return nil
+}
+
+func attach(ctx context.Context, result *ImportResult, query string, args ...any) error {
+	rows, err := db.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	count, err := rows.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		result.Unchanged++
+	} else {
+		result.Created += int(count)
+	}
 	return nil
 }
