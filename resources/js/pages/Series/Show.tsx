@@ -287,7 +287,13 @@ export default function Show({
                         <div className="flex flex-col gap-1 text-muted">
                             {[...people].map(([person, roles]) => (
                                 <p key={person}>
-                                    <span className="text-fg">{person}</span> ({roles.join(', ')})
+                                    <Link
+                                        href={`/library?artist=${encodeURIComponent(person)}`}
+                                        className="text-fg underline"
+                                    >
+                                        {person}
+                                    </Link>{' '}
+                                    ({roles.join(', ')})
                                 </p>
                             ))}
                             {circles.length > 0 && <p>Circle: {circles.map((circle) => circle.name).join(', ')}</p>}

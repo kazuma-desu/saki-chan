@@ -2,7 +2,7 @@ import { Link, router } from '@inertiajs/react';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { buttonClass } from '@/components/Button';
+import { Button, buttonClass } from '@/components/Button';
 import { Checkbox, inputClass } from '@/components/Field';
 import { Empty, PageHeader } from '@/components/Page';
 import { Pagination } from '@/components/Pagination';
@@ -13,6 +13,7 @@ import type { Paginator, Series } from '@/types/models';
 
 interface Filters {
     q: string;
+    artist: string;
     tag: string;
     state: string;
     language: string;
@@ -77,7 +78,19 @@ export default function Index({ series, filters, tags, languages }: Props) {
 
     return (
         <>
-            <PageHeader title="Library" description={`${formatNumber(series.total)} series`} />
+            <PageHeader
+                title={filters.artist || 'Library'}
+                description={`${formatNumber(series.total)} series`}
+                actions={
+                    filters.artist ? (
+                        <Button onClick={() => apply({ artist: '' })}>Clear artist</Button>
+                    ) : (
+                        <Link href="/artists" className={buttonClass()}>
+                            Browse artists
+                        </Link>
+                    )
+                }
+            />
 
             <div role="search" className="flex flex-wrap items-center gap-3">
                 <div className="relative min-w-0 flex-1 basis-64">

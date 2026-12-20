@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/account"
+	"app/handlers/artists"
 	"app/handlers/bookmarks"
 	"app/handlers/candidateacceptances"
 	"app/handlers/candidaterejections"
@@ -107,6 +108,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	reading := app.Middleware(profile.Required{})
 	reading.Get("/", dashboard.Show).Name("dashboard")
 	reading.Get("/library", series.Index).Name("library.index")
+	reading.Get("/artists", artists.Index).Name("artists.index")
 	reading.Get("/series/{series}", series.Show).Name("series.show").Where("series", routing.Number)
 	reading.Put("/series/{series}", series.Update).Name("series.update").Where("series", routing.Number)
 	reading.Post("/series/{series}/matches", seriesmatches.Store).Name("series.match").Where("series", routing.Number)

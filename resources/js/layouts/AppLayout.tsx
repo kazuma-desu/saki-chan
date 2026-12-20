@@ -10,6 +10,7 @@ import {
     LibraryBig,
     LogOut,
     Menu,
+    PenTool,
     ScanSearch,
     Settings,
     X,
@@ -34,6 +35,7 @@ interface NavItem {
 const reading: NavItem[] = [
     { href: '/', label: 'Home', icon: House },
     { href: '/library', label: 'Library', icon: LibraryBig, also: '/series' },
+    { href: '/artists', label: 'Artists', icon: PenTool },
     { href: '/collections', label: 'Collections', icon: FolderHeart },
 ];
 

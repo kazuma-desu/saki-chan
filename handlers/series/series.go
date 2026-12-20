@@ -20,6 +20,7 @@ import (
 
 type Filters struct {
 	Q         string `json:"q"`
+	Artist    string `json:"artist"`
 	Tag       string `json:"tag"`
 	State     string `json:"state"`
 	Language  string `json:"language"`
@@ -30,6 +31,7 @@ type Filters struct {
 func (f *Filters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Q, rule.Max(200)),
+		rule.Field(&f.Artist, rule.Max(255)),
 		rule.Field(&f.State, rule.In("", "unmatched", "review", "matched", "no_match")),
 		rule.Field(&f.Sort, rule.In("", "title", "recent", "year")),
 	)
@@ -71,6 +73,9 @@ func Index(r *web.Request) *web.Response {
 	query := model.Query[models.Series]().WithCount("releases")
 	if filters.Q != "" {
 		query = query.WhereRaw("(series.title ilike ? or series.key like ?)", "%"+filters.Q+"%", "%"+library.SeriesKey(filters.Q)+"%")
+	}
+	if filters.Artist != "" {
+		query = query.WhereRaw("exists (select 1 from creator_series cs join creators c on c.id = cs.creator_id where cs.series_id = series.id and c.name = ?)", filters.Artist)
 	}
 	if filters.Tag != "" {
 		query = query.WhereRaw("exists (select 1 from series_tag st join tags t on t.id = st.tag_id where st.series_id = series.id and t.name = ?)", filters.Tag)
