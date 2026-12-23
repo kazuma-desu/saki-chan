@@ -26,7 +26,12 @@ import (
 )
 
 func Options() laravel.Options {
+	var trustedProxies []string
 	return laravel.Options{
+		Configure: func(cfg *config.Config, env *config.Env) {
+			cfg.App.Name = "saki-chan"
+			trustedProxies = env.List("TRUSTED_PROXIES")
+		},
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
@@ -34,6 +39,9 @@ func Options() laravel.Options {
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			if len(trustedProxies) > 0 {
+				m.Proxies = trustedProxies
+			}
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{
