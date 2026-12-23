@@ -14,7 +14,7 @@ concurrency:
     cancel-in-progress: false
 
 env:
-    IMAGE_NAME: docker.io/kazuma-desu/saki-chan
+    IMAGE_NAME: docker.io/kazumadesu/saki-chan
 
 jobs:
     release:
