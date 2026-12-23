@@ -155,7 +155,11 @@ func (m *manifest) Close() error {
 
 func (m *manifest) open(page Page) (io.ReadCloser, error) {
 	if m.archive == nil {
-		return openRegular(filepath.Join(m.path, page.Name))
+		name := filepath.Base(page.Name)
+		if name != page.Name || name == "." || name == ".." || name == "" || filepath.IsAbs(name) {
+			return nil, fs.ErrInvalid
+		}
+		return openRegular(filepath.Join(m.path, name))
 	}
 	return m.entries[page.Name].Open()
 }

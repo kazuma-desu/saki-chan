@@ -53,6 +53,20 @@ func TestDirectoryPagesAreNaturallySortedAndSkipNonImages(t *testing.T) {
 	}
 }
 
+func TestDirectoryManifestRejectsTraversal(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "outside.png"), []byte("outside"))
+	m := manifest{path: filepath.Join(root, "pages")}
+	rc, err := m.open(Page{Name: "../outside.png"})
+	if err == nil {
+		_ = rc.Close()
+		t.Fatal("opened a page outside the directory")
+	}
+	if !errors.Is(err, fs.ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
 func TestArchivePagesAreDeterministic(t *testing.T) {
 	p := writeZip(t, []zipEntry{
 		{name: "ch1/page10.jpg", body: []byte("ten")},
