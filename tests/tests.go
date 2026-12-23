@@ -94,15 +94,15 @@ func Library(t testing.TB, client *laraveltest.Client, files map[string][]byte) 
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if body == nil {
-			if err := os.MkdirAll(p, 0o755); err != nil {
+			if err := os.MkdirAll(p, 0o750); err != nil {
 				t.Fatal(err)
 			}
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, body, 0o644); err != nil {
+		if err := os.WriteFile(p, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

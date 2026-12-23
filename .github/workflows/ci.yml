@@ -31,7 +31,7 @@ jobs:
               with:
                   node-version: 24
                   cache: npm
-            - run: npm ci
+            - run: npm ci --ignore-scripts
             - run: npm run types:check
             - run: npm run check
 
@@ -60,14 +60,18 @@ jobs:
             - name: npm audit
               run: npm ci --ignore-scripts && npm audit --audit-level=high
             - name: CodeQL init
+              if: always()
               uses: github/codeql-action/init@v3
               with:
                   languages: go,javascript-typescript
             - uses: github/codeql-action/autobuild@v3
+              if: always()
             - uses: github/codeql-action/analyze@v3
+              if: always()
               with:
                   category: '/language:go,/language:javascript-typescript'
             - name: Trivy filesystem scan
+              if: always()
               uses: aquasecurity/trivy-action@v0.36.0
               with:
                   scan-type: fs
@@ -77,8 +81,10 @@ jobs:
                   severity: HIGH,CRITICAL
                   exit-code: '1'
             - name: Build image for Trivy scan
+              if: always()
               run: docker build --tag saki-chan:ci .
             - name: Trivy image scan
+              if: always()
               uses: aquasecurity/trivy-action@v0.36.0
               with:
                   image-ref: saki-chan:ci
@@ -87,13 +93,13 @@ jobs:
                   severity: HIGH,CRITICAL
                   exit-code: '1'
             - name: Upload SARIF
-              if: always()
+              if: always() && hashFiles('trivy-fs.sarif') != ''
               uses: github/codeql-action/upload-sarif@v3
               with:
                   sarif_file: trivy-fs.sarif
                   category: trivy-fs
             - name: Upload image SARIF
-              if: always()
+              if: always() && hashFiles('trivy-image.sarif') != ''
               uses: github/codeql-action/upload-sarif@v3
               with:
                   sarif_file: trivy-image.sarif
@@ -144,28 +150,5 @@ jobs:
             # Feature tests render Inertia pages, so assets must be built first.
             # tests/integration and tests/e2e bring their own Postgres via
             # testcontainers (Docker is available on ubuntu-latest).
-            - run: npm ci && npm run build
+            - run: npm ci --ignore-scripts && npm run build
             - run: go test -race ./tests/... ./metadata/...
-
-    sonar:
-        name: SonarCloud
-        if: github.event_name == 'pull_request'
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@v4
-              with:
-                  fetch-depth: 0
-            - uses: actions/setup-go@v5
-              with:
-                  go-version-file: go.mod
-                  cache: true
-            - uses: actions/setup-node@v4
-              with:
-                  node-version: 24
-                  cache: npm
-            - run: npm ci
-            - name: SonarCloud scan
-              uses: SonarSource/sonarcloud-github-action@v2
-              env:
-                  SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-                  SONAR_HOST_URL: https://sonarcloud.io

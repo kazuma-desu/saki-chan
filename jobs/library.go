@@ -221,14 +221,14 @@ func matchAll(ctx context.Context, series []models.Series, progress library.Prog
 	var lastErr error
 
 	for i := range series {
-		if err := progress(i, len(series), series[i].Title); err != nil {
+		if err := progress(i, len(series), series[i].Title); err != nil { // #nosec G602 -- i is from range over series
 			return err
 		}
 		for _, provider := range providers {
-			if _, err := metadata.FindCandidates(ctx, provider, &series[i], registry); err != nil {
+			if _, err := metadata.FindCandidates(ctx, provider, &series[i], registry); err != nil { // #nosec G602 -- i is from range over series
 				failed++
 				lastErr = err
-				slog.WarnContext(ctx, "Metadata lookup failed.", "series", series[i].ID, "provider", provider.Name(), "error", err)
+				slog.WarnContext(ctx, "Metadata lookup failed.", "series", series[i].ID, "provider", provider.Name(), "error", err) // #nosec G602 -- i is from range over series
 			}
 		}
 		if i < len(series)-1 {

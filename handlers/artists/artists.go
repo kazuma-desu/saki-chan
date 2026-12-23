@@ -30,6 +30,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	// #nosec G101 -- SQL fragment, not a credential
 	const credits = ` from creators c join creator_series cs on cs.creator_id = c.id
 		where strpos(lower(c.name), lower(?)) > 0`
 	total, err := db.SelectOne[int](r, "select count(distinct c.id)"+credits, search.Q)

@@ -36,7 +36,7 @@ func Build(root string) error {
 		if _, err := os.Stat(target); err == nil {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 			return err
 		}
 
@@ -55,11 +55,11 @@ func Build(root string) error {
 			}
 			continue
 		}
-		if err := os.MkdirAll(target, 0o755); err != nil {
+		if err := os.MkdirAll(target, 0o750); err != nil {
 			return err
 		}
 		for i, p := range pages {
-			if err := os.WriteFile(filepath.Join(target, fmt.Sprintf("%03d.png", i+1)), p, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(target, fmt.Sprintf("%03d.png", i+1)), p, 0o600); err != nil {
 				return err
 			}
 		}
@@ -84,7 +84,7 @@ func writeCBZ(target string, pages [][]byte) error {
 		return err
 	}
 
-	return os.WriteFile(target, buf.Bytes(), 0o644)
+	return os.WriteFile(target, buf.Bytes(), 0o600)
 }
 
 var digits = [10][7]bool{
@@ -110,7 +110,7 @@ func page(hue color.RGBA, seed, number int) ([]byte, error) {
 
 	for panel := 0; panel < 3; panel++ {
 		y := 60 + panel*190
-		shade := color.RGBA{hue.R + uint8(seed*9+panel*20), hue.G, hue.B + uint8(number*7), 255}
+		shade := color.RGBA{hue.R + uint8(seed*9+panel*20), hue.G, hue.B + uint8(number*7), 255} // #nosec G115 -- demo hues from a small fixed seed table
 		fill(img, 60, y, w-60, y+170, shade)
 	}
 

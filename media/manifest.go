@@ -208,10 +208,10 @@ func (m *manifest) readArchive(limits Limits) error {
 			continue
 		}
 		total += f.UncompressedSize64
-		if total > uint64(limits.MaxTotalSize) {
+		if total > uint64(limits.MaxTotalSize) { // #nosec G115 -- limits are validated non-negative at construction
 			return fmt.Errorf("%w: total size exceeds %d bytes", ErrUnsafeArchive, limits.MaxTotalSize)
 		}
-		pages = append(pages, Page{Name: f.Name, Size: int64(f.UncompressedSize64)})
+		pages = append(pages, Page{Name: f.Name, Size: int64(f.UncompressedSize64)}) // #nosec G115 -- entry size already checked against MaxEntrySize
 	}
 
 	m.pages = manifests.order(m.path, pages)
@@ -229,9 +229,9 @@ func checkEntry(f *zip.File, limits Limits) error {
 		return fmt.Errorf("%w: entry %q is encrypted", ErrUnsafeArchive, f.Name)
 	case !f.FileInfo().IsDir() && isAnyArchive(f.Name):
 		return fmt.Errorf("%w: entry %q is a nested archive", ErrUnsafeArchive, f.Name)
-	case f.UncompressedSize64 > uint64(limits.MaxEntrySize):
+	case f.UncompressedSize64 > uint64(limits.MaxEntrySize): // #nosec G115 -- limits are validated non-negative at construction
 		return fmt.Errorf("%w: entry %q exceeds %d bytes", ErrUnsafeArchive, f.Name, limits.MaxEntrySize)
-	case f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > uint64(limits.MaxRatio):
+	case f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > uint64(limits.MaxRatio): // #nosec G115 -- limits are validated non-negative at construction
 		return fmt.Errorf("%w: entry %q has a suspicious compression ratio", ErrUnsafeArchive, f.Name)
 	}
 
@@ -264,7 +264,7 @@ func openRegular(p string) (*os.File, error) {
 		return nil, fmt.Errorf("%s is not a regular file", p)
 	}
 
-	return os.Open(p)
+	return os.Open(p) // #nosec G304 -- caller-supplied library path, already Lstat-checked as a regular file
 }
 
 type closers []io.Closer
