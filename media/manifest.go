@@ -84,7 +84,7 @@ func Pages(p string, kind Kind, limits Limits) ([]Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer m.Close()
+	defer func() { _ = m.Close() }()
 	return m.pages, nil
 }
 
@@ -96,20 +96,21 @@ func OpenPage(p string, kind Kind, index int, limits Limits) (io.ReadCloser, Pag
 		return nil, Page{}, err
 	}
 	if index < 0 || index >= len(m.pages) {
-		m.Close()
+		_ = m.Close()
 		return nil, Page{}, ErrPageNotFound
 	}
 	page := m.pages[index]
 	rc, err := m.open(page)
 	if err != nil {
-		m.Close()
+		_ = m.Close()
 		return nil, Page{}, err
 	}
 	return limitedReadCloser(rc, closers{rc, m}, page.Size), page, nil
 }
 
-func directoryPages(dir string, limits Limits) ([]Page, error) {
-	entries, err := os.ReadDir(dir)
+func directoryPages(root *os.Root, limits Limits) ([]Page, error) {
+	dir := root.Name()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +144,7 @@ type manifest struct {
 	path    string
 	pages   []Page
 	archive *os.File
+	root    *os.Root
 	entries map[string]*zip.File
 }
 
@@ -150,12 +152,35 @@ func (m *manifest) Close() error {
 	if m.archive != nil {
 		return m.archive.Close()
 	}
+	if m.root != nil {
+		return m.root.Close()
+	}
 	return nil
 }
 
 func (m *manifest) open(page Page) (io.ReadCloser, error) {
 	if m.archive == nil {
-		return openRegular(filepath.Join(m.path, page.Name))
+		name := filepath.Base(page.Name)
+		if name != page.Name || name == "." || name == ".." || name == "" || filepath.IsAbs(name) {
+			return nil, fs.ErrInvalid
+		}
+		info, err := m.root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fs.ErrInvalid
+		}
+		f, err := m.root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := f.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			_ = f.Close()
+			return nil, fs.ErrInvalid
+		}
+		return f, nil
 	}
 	return m.entries[page.Name].Open()
 }
@@ -163,9 +188,17 @@ func (m *manifest) open(page Page) (io.ReadCloser, error) {
 func openManifest(p string, kind Kind, limits Limits) (*manifest, error) {
 	m := &manifest{path: p}
 	if kind != KindArchive {
-		pages, err := directoryPages(p, limits)
-		m.pages = pages
-		return m, err
+		root, err := os.OpenRoot(p)
+		if err != nil {
+			return nil, err
+		}
+		m.root = root
+		m.pages, err = directoryPages(root, limits)
+		if err != nil {
+			_ = m.Close()
+			return nil, err
+		}
+		return m, nil
 	}
 	f, err := openRegular(p)
 	if err != nil {
@@ -173,7 +206,7 @@ func openManifest(p string, kind Kind, limits Limits) (*manifest, error) {
 	}
 	m.archive = f
 	if err := m.readArchive(limits); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	return m, nil
@@ -208,10 +241,10 @@ func (m *manifest) readArchive(limits Limits) error {
 			continue
 		}
 		total += f.UncompressedSize64
-		if total > uint64(limits.MaxTotalSize) {
+		if total > uint64(limits.MaxTotalSize) { // #nosec G115 -- limits are validated non-negative at construction
 			return fmt.Errorf("%w: total size exceeds %d bytes", ErrUnsafeArchive, limits.MaxTotalSize)
 		}
-		pages = append(pages, Page{Name: f.Name, Size: int64(f.UncompressedSize64)})
+		pages = append(pages, Page{Name: f.Name, Size: int64(f.UncompressedSize64)}) // #nosec G115 -- entry size already checked against MaxEntrySize
 	}
 
 	m.pages = manifests.order(m.path, pages)
@@ -229,9 +262,9 @@ func checkEntry(f *zip.File, limits Limits) error {
 		return fmt.Errorf("%w: entry %q is encrypted", ErrUnsafeArchive, f.Name)
 	case !f.FileInfo().IsDir() && isAnyArchive(f.Name):
 		return fmt.Errorf("%w: entry %q is a nested archive", ErrUnsafeArchive, f.Name)
-	case f.UncompressedSize64 > uint64(limits.MaxEntrySize):
+	case f.UncompressedSize64 > uint64(limits.MaxEntrySize): // #nosec G115 -- limits are validated non-negative at construction
 		return fmt.Errorf("%w: entry %q exceeds %d bytes", ErrUnsafeArchive, f.Name, limits.MaxEntrySize)
-	case f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > uint64(limits.MaxRatio):
+	case f.CompressedSize64 > 0 && f.UncompressedSize64/f.CompressedSize64 > uint64(limits.MaxRatio): // #nosec G115 -- limits are validated non-negative at construction
 		return fmt.Errorf("%w: entry %q has a suspicious compression ratio", ErrUnsafeArchive, f.Name)
 	}
 
@@ -264,7 +297,7 @@ func openRegular(p string) (*os.File, error) {
 		return nil, fmt.Errorf("%s is not a regular file", p)
 	}
 
-	return os.Open(p)
+	return os.Open(p) // #nosec G304 -- caller-supplied library path, already Lstat-checked as a regular file
 }
 
 type closers []io.Closer

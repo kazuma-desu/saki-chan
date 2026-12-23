@@ -41,13 +41,13 @@ func writeCatalogFile(path string, export func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := export(f); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
@@ -74,7 +74,7 @@ func (cmd *CatalogImport) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	result, err := catalog.ImportWithOptions(ctx, f, catalog.ImportOptions{RestoreSettings: cmd.restoreSettings})
 	if err != nil {

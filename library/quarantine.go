@@ -86,7 +86,7 @@ func Purge(ctx context.Context, lib *models.Library, release *models.Release) er
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	rel, err := filepath.Rel(lib.Path, p)
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ func move(lib *models.Library, r *models.Release, src, dst string) error {
 	if _, err := releaseFiles(src, r); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return err
 	}
 

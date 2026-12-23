@@ -53,6 +53,57 @@ func TestDirectoryPagesAreNaturallySortedAndSkipNonImages(t *testing.T) {
 	}
 }
 
+func TestDirectoryManifestRejectsTraversal(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "outside.png"), []byte("outside"))
+	dir := filepath.Join(root, "pages")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := openManifest(dir, KindDirectory, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	rc, err := m.open(Page{Name: "../outside.png"})
+	if err == nil {
+		_ = rc.Close()
+		t.Fatal("opened a page outside the directory")
+	}
+	if !errors.Is(err, fs.ErrInvalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectoryManifestKeepsOriginalDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pages")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "1.png"), []byte("original"))
+	m, err := openManifest(dir, KindDirectory, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "1.png"), []byte("replacement"))
+	rc, err := m.open(m.pages[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rc.Close() }()
+	got, err := io.ReadAll(rc)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("read %q, err = %v", got, err)
+	}
+}
+
 func TestArchivePagesAreDeterministic(t *testing.T) {
 	p := writeZip(t, []zipEntry{
 		{name: "ch1/page10.jpg", body: []byte("ten")},
@@ -120,7 +171,7 @@ func TestOpenPageStreamsArchiveEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	body, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatal(err)

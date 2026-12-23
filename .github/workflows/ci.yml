@@ -1,0 +1,172 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ci-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    lint:
+        name: Lint
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              with:
+                  go-version-file: go.mod
+                  cache: true
+            - name: golangci-lint
+              uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+              with:
+                  version: latest
+            - run: go vet ./...
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci --ignore-scripts
+            - run: npm run types:check
+            - run: npm run check
+
+    security:
+        name: Security
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            security-events: write
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              with:
+                  go-version-file: go.mod
+                  cache: true
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+              with:
+                  node-version: 24
+                  cache: npm
+            - name: gosec
+              uses: securego/gosec@3e309094c05c469c5b2b2c6c07a8514f24a639f0 # v2.31.0
+              with:
+                  args: ./...
+            - name: govulncheck
+              run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+            - name: npm audit
+              run: npm ci --ignore-scripts && npm audit --audit-level=high
+            - name: CodeQL init
+              id: codeql
+              if: always()
+              uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              with:
+                  languages: go,javascript-typescript
+            # github/codeql#23479 fixes generic method extraction after 2.27.7.
+            - name: Apply upstream Go extractor fix
+              if: ${{ !cancelled() && steps.codeql.outputs.codeql-version == '2.27.7' }}
+              env:
+                  CODEQL: ${{ steps.codeql.outputs.codeql-path }}
+              run: |
+                  src=$(mktemp -d)
+                  git init -q "$src"
+                  git -C "$src" remote add origin https://github.com/github/codeql.git
+                  git -C "$src" sparse-checkout set go/extractor
+                  git -C "$src" fetch --depth=1 --filter=blob:none origin 35beec2e515b88daea5a6476938a92c582e385f3
+                  git -C "$src" checkout -q --detach FETCH_HEAD
+                  cd "$src/go/extractor"
+                  go build -o "$src/go-extractor" ./cli/go-extractor
+                  install -m 755 "$src/go-extractor" "$(dirname "$CODEQL")/go/tools/linux64/go-extractor"
+            - uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              if: always()
+            - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              if: always()
+              with:
+                  category: '/language:go,/language:javascript-typescript'
+            - name: Trivy filesystem scan
+              if: always()
+              uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+              with:
+                  version: v0.77.0
+                  scan-type: fs
+                  scan-ref: .
+                  format: sarif
+                  output: trivy-fs.sarif
+                  severity: HIGH,CRITICAL
+                  exit-code: '1'
+            - name: Build image for Trivy scan
+              if: always()
+              run: docker build --tag saki-chan:ci .
+            - name: Trivy image scan
+              if: always()
+              uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+              with:
+                  version: v0.77.0
+                  image-ref: saki-chan:ci
+                  format: sarif
+                  output: trivy-image.sarif
+                  severity: HIGH,CRITICAL
+                  exit-code: '1'
+            - name: Upload SARIF
+              if: always() && hashFiles('trivy-fs.sarif') != ''
+              uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              with:
+                  sarif_file: trivy-fs.sarif
+                  category: trivy-fs
+            - name: Upload image SARIF
+              if: always() && hashFiles('trivy-image.sarif') != ''
+              uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+              with:
+                  sarif_file: trivy-image.sarif
+                  category: trivy-image
+
+    unit-tests:
+        name: Unit tests
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              with:
+                  go-version-file: go.mod
+                  cache: true
+            # app/tests/... and app/metadata need a database; those run in
+            # e2e-integration. Everything else is pure unit tests.
+            - run: go test -race $(go list ./... | grep -vE '^app/(tests|metadata)')
+
+    e2e-integration:
+        name: E2E + integration (testcontainers)
+        runs-on: ubuntu-latest
+        services:
+            postgres:
+                image: postgres:17-alpine
+                env:
+                    POSTGRES_USER: postgres
+                    POSTGRES_HOST_AUTH_METHOD: trust
+                    POSTGRES_DB: postgres
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
+        steps:
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+              with:
+                  go-version-file: go.mod
+                  cache: true
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+              with:
+                  node-version: 24
+                  cache: npm
+            # Feature tests render Inertia pages, so assets must be built first.
+            # tests/integration and tests/e2e bring their own Postgres via
+            # testcontainers (Docker is available on ubuntu-latest).
+            - run: npm ci --ignore-scripts && npm run build
+            - run: go test -race ./tests/... ./metadata/...

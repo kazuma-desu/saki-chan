@@ -80,7 +80,7 @@ func imageDirectory(rel string, pages []fs.FileInfo) candidate {
 	c := candidate{rel: rel, kind: media.KindDirectory}
 	h := sha256.New()
 	for _, page := range pages {
-		fmt.Fprintf(h, "%s\x00%d:%d\n", page.Name(), page.Size(), page.ModTime().UnixNano())
+		_, _ = fmt.Fprintf(h, "%s\x00%d:%d\n", page.Name(), page.Size(), page.ModTime().UnixNano())
 		c.size += page.Size()
 		if page.ModTime().After(c.modified) {
 			c.modified = page.ModTime()

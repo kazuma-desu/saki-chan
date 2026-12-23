@@ -54,7 +54,7 @@ func configureContainerRuntime() {
 	}
 
 	socket := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "podman", "podman.sock")
-	if info, err := os.Stat(socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+	if info, err := os.Stat(socket); err == nil && info.Mode()&os.ModeSocket != 0 { // #nosec G703 -- fixed socket path under XDG_RUNTIME_DIR
 		_ = os.Setenv("TESTCONTAINERS_PROVIDER", "podman")
 		configurePodman()
 	}
