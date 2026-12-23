@@ -17,17 +17,17 @@ jobs:
         name: Lint
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-go@v5
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: go.mod
                   cache: true
             - name: golangci-lint
-              uses: golangci/golangci-lint-action@v9.3.0
+              uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
               with:
                   version: latest
             - run: go vet ./...
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
               with:
                   node-version: 24
                   cache: npm
@@ -42,17 +42,17 @@ jobs:
             contents: read
             security-events: write
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-go@v5
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: go.mod
                   cache: true
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
               with:
                   node-version: 24
                   cache: npm
             - name: gosec
-              uses: securego/gosec@v2.31.0
+              uses: securego/gosec@3e309094c05c469c5b2b2c6c07a8514f24a639f0 # v2.31.0
               with:
                   args: ./...
             - name: govulncheck
@@ -61,18 +61,18 @@ jobs:
               run: npm ci --ignore-scripts && npm audit --audit-level=high
             - name: CodeQL init
               if: always()
-              uses: github/codeql-action/init@v3
+              uses: github/codeql-action/init@107d1bed955603d0450c957e04541fd3660ec063 # v3
               with:
                   languages: go,javascript-typescript
-            - uses: github/codeql-action/autobuild@v3
+            - uses: github/codeql-action/autobuild@107d1bed955603d0450c957e04541fd3660ec063 # v3
               if: always()
-            - uses: github/codeql-action/analyze@v3
+            - uses: github/codeql-action/analyze@107d1bed955603d0450c957e04541fd3660ec063 # v3
               if: always()
               with:
                   category: '/language:go,/language:javascript-typescript'
             - name: Trivy filesystem scan
               if: always()
-              uses: aquasecurity/trivy-action@v0.36.0
+              uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
               with:
                   scan-type: fs
                   scan-ref: .
@@ -85,7 +85,7 @@ jobs:
               run: docker build --tag saki-chan:ci .
             - name: Trivy image scan
               if: always()
-              uses: aquasecurity/trivy-action@v0.36.0
+              uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
               with:
                   image-ref: saki-chan:ci
                   format: sarif
@@ -94,13 +94,13 @@ jobs:
                   exit-code: '1'
             - name: Upload SARIF
               if: always() && hashFiles('trivy-fs.sarif') != ''
-              uses: github/codeql-action/upload-sarif@v3
+              uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
               with:
                   sarif_file: trivy-fs.sarif
                   category: trivy-fs
             - name: Upload image SARIF
               if: always() && hashFiles('trivy-image.sarif') != ''
-              uses: github/codeql-action/upload-sarif@v3
+              uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
               with:
                   sarif_file: trivy-image.sarif
                   category: trivy-image
@@ -109,8 +109,8 @@ jobs:
         name: Unit tests
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-go@v5
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: go.mod
                   cache: true
@@ -138,12 +138,12 @@ jobs:
         env:
             DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
         steps:
-            - uses: actions/checkout@v4
-            - uses: actions/setup-go@v5
+            - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+            - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
               with:
                   go-version-file: go.mod
                   cache: true
-            - uses: actions/setup-node@v4
+            - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
               with:
                   node-version: 24
                   cache: npm
