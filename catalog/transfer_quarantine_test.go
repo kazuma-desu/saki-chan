@@ -9,6 +9,20 @@ import (
 	"app/models"
 )
 
+func TestRecoveryHandlesMissingCopy(t *testing.T) {
+	lib := models.Library{Path: t.TempDir()}
+	if err := os.MkdirAll(lib.QuarantineDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	hash := "content-hash"
+	for _, kind := range []media.Kind{media.KindDirectory, media.KindArchive} {
+		rel := Release{Path: "Shelf/Vol", Kind: string(kind), ContentHash: &hash, QuarantineName: "12-Vol"}
+		if got, _, ok := verifiedQuarantine(t.Context(), lib, rel); ok {
+			t.Errorf("accepted missing %s copy at %q", kind, got)
+		}
+	}
+}
+
 func TestRecoveryRequiresCanonicalNameAndMatchingContents(t *testing.T) {
 	lib := models.Library{Path: t.TempDir()}
 	dir := lib.QuarantineDir()
