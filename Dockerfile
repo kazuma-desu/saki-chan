@@ -22,7 +22,8 @@ RUN CGO_ENABLED=0 go build -tags timetzdata -trimpath -ldflags="-s -w" -o /out/a
 FROM alpine:${ALPINE_VERSION}
 ARG UID=1000
 ARG GID=1000
-RUN addgroup -g ${GID} saki \
+RUN apk upgrade --no-cache \
+    && addgroup -g ${GID} saki \
     && adduser -D -u ${UID} -G saki saki \
     && mkdir -p /app/storage/app /app/storage/framework/sessions /app/storage/logs \
     && chown -R saki:saki /app
