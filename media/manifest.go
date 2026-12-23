@@ -108,8 +108,9 @@ func OpenPage(p string, kind Kind, index int, limits Limits) (io.ReadCloser, Pag
 	return limitedReadCloser(rc, closers{rc, m}, page.Size), page, nil
 }
 
-func directoryPages(dir string, limits Limits) ([]Page, error) {
-	entries, err := os.ReadDir(dir)
+func directoryPages(root *os.Root, limits Limits) ([]Page, error) {
+	dir := root.Name()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
@@ -143,12 +144,16 @@ type manifest struct {
 	path    string
 	pages   []Page
 	archive *os.File
+	root    *os.Root
 	entries map[string]*zip.File
 }
 
 func (m *manifest) Close() error {
 	if m.archive != nil {
 		return m.archive.Close()
+	}
+	if m.root != nil {
+		return m.root.Close()
 	}
 	return nil
 }
@@ -159,7 +164,23 @@ func (m *manifest) open(page Page) (io.ReadCloser, error) {
 		if name != page.Name || name == "." || name == ".." || name == "" || filepath.IsAbs(name) {
 			return nil, fs.ErrInvalid
 		}
-		return openRegular(filepath.Join(m.path, name))
+		info, err := m.root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fs.ErrInvalid
+		}
+		f, err := m.root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		opened, err := f.Stat()
+		if err != nil || !os.SameFile(info, opened) {
+			_ = f.Close()
+			return nil, fs.ErrInvalid
+		}
+		return f, nil
 	}
 	return m.entries[page.Name].Open()
 }
@@ -167,9 +188,17 @@ func (m *manifest) open(page Page) (io.ReadCloser, error) {
 func openManifest(p string, kind Kind, limits Limits) (*manifest, error) {
 	m := &manifest{path: p}
 	if kind != KindArchive {
-		pages, err := directoryPages(p, limits)
-		m.pages = pages
-		return m, err
+		root, err := os.OpenRoot(p)
+		if err != nil {
+			return nil, err
+		}
+		m.root = root
+		m.pages, err = directoryPages(root, limits)
+		if err != nil {
+			_ = m.Close()
+			return nil, err
+		}
+		return m, nil
 	}
 	f, err := openRegular(p)
 	if err != nil {
