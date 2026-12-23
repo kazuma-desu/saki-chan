@@ -52,7 +52,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: gosec
-        uses: securego/gosec@v2
+        uses: securego/gosec@v2.31.0
         with:
           args: ./...
       - name: govulncheck
@@ -68,7 +68,7 @@ jobs:
         with:
           category: "/language:go,/language:javascript-typescript"
       - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -79,7 +79,7 @@ jobs:
       - name: Build image for Trivy scan
         run: docker build --tag saki-chan:ci .
       - name: Trivy image scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: saki-chan:ci
           format: sarif
