@@ -62,6 +62,8 @@ docker compose -p saki --env-file deploy/.env -f compose.yaml -f deploy/compose.
 
 To reach Saki from other machines on a trusted LAN, set `SAKI_BIND` to the host's LAN address in `deploy/.env`. Put a TLS reverse proxy in front of it if the network is not fully trusted.
 
+When the proxy terminates TLS, set `APP_URL` to the external HTTPS URL and `TRUSTED_PROXIES` to the proxy IP address as seen by the app (or a comma-separated list of trusted IPs or CIDRs). Have the proxy set `X-Forwarded-Proto` to the original request scheme. Without proxy trust, the app can save an onboarding form but redirect the browser back to HTTP. Don't trust addresses that untrusted clients can connect from.
+
 ## Backups
 
 ```shell
