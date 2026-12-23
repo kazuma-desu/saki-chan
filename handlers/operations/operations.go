@@ -54,7 +54,7 @@ func Import(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	result, err := catalog.ImportWithOptions(r, f, catalog.ImportOptions{RestoreSettings: form.RestoreSettings})
 	if err != nil {

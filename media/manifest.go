@@ -84,7 +84,7 @@ func Pages(p string, kind Kind, limits Limits) ([]Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer m.Close()
+	defer func() { _ = m.Close() }()
 	return m.pages, nil
 }
 
@@ -96,13 +96,13 @@ func OpenPage(p string, kind Kind, index int, limits Limits) (io.ReadCloser, Pag
 		return nil, Page{}, err
 	}
 	if index < 0 || index >= len(m.pages) {
-		m.Close()
+		_ = m.Close()
 		return nil, Page{}, ErrPageNotFound
 	}
 	page := m.pages[index]
 	rc, err := m.open(page)
 	if err != nil {
-		m.Close()
+		_ = m.Close()
 		return nil, Page{}, err
 	}
 	return limitedReadCloser(rc, closers{rc, m}, page.Size), page, nil
@@ -173,7 +173,7 @@ func openManifest(p string, kind Kind, limits Limits) (*manifest, error) {
 	}
 	m.archive = f
 	if err := m.readArchive(limits); err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, err
 	}
 	return m, nil

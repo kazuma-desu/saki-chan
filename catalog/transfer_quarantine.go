@@ -121,7 +121,8 @@ func verifiedQuarantine(ctx context.Context, lib models.Library, rel Release) (s
 	file := filepath.Join(dir, rel.QuarantineName)
 	info, err := os.Lstat(file)
 	kind := media.Kind(rel.Kind)
-	if err != nil || !(kind == media.KindArchive && info.Mode().IsRegular() || kind == media.KindDirectory && info.IsDir()) {
+	valid := (kind == media.KindArchive && info.Mode().IsRegular()) || (kind == media.KindDirectory && info.IsDir())
+	if err != nil || !valid {
 		return "", zero, false
 	}
 	if kind == media.KindDirectory {

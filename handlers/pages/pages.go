@@ -65,7 +65,7 @@ func Serve(r *web.Request, release *models.Release, index int) *web.Response {
 	}
 
 	res := web.Stream(func(w io.Writer) error {
-		defer rc.Close()
+		defer func() { _ = rc.Close() }()
 		_, err := io.Copy(w, rc)
 		return err
 	}).

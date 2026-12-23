@@ -108,7 +108,7 @@ func Cancelled(ctx context.Context, runID int64) (bool, error) {
 
 func finish(ctx context.Context, run *models.JobRun, attempt *models.JobAttempt, workErr error) error {
 	now := date.Now(ctx)
-	runValues := db.Values{}
+	var runValues db.Values
 	attemptStatus := "succeeded"
 
 	switch {

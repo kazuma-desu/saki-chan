@@ -22,7 +22,7 @@ func Hash(ctx context.Context, p string, kind Kind, limits Limits) (Digest, erro
 	if err != nil {
 		return Digest{}, err
 	}
-	defer m.Close()
+	defer func() { _ = m.Close() }()
 
 	pagesSum := sha256.New()
 	var size int64
@@ -36,7 +36,7 @@ func Hash(ctx context.Context, p string, kind Kind, limits Limits) (Digest, erro
 		}
 		h := sha256.New()
 		n, err := io.Copy(h, io.LimitReader(rc, page.Size))
-		rc.Close()
+		_ = rc.Close()
 		if err != nil {
 			return Digest{}, err
 		}

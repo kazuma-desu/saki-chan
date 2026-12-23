@@ -86,7 +86,7 @@ func Purge(ctx context.Context, lib *models.Library, release *models.Release) er
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	rel, err := filepath.Rel(lib.Path, p)
 	if err != nil {
 		return err

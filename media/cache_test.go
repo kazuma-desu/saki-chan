@@ -48,7 +48,7 @@ func TestReaderTracksArchiveReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
 	if page.Name != "2.png" {
 		t.Fatalf("first page = %q, want 2.png", page.Name)
 	}
@@ -100,7 +100,7 @@ func TestDuplicateEntriesRejectedAfterSameSizeRewrite(t *testing.T) {
 	}
 	rc, _, err := OpenPage(p, KindArchive, 0, DefaultLimits)
 	if rc != nil {
-		rc.Close()
+		_ = rc.Close()
 	}
 	if !errors.Is(err, ErrUnsafeArchive) {
 		t.Errorf("OpenPage: %v, want unsafe archive", err)

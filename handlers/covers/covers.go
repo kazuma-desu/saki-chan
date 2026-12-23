@@ -50,7 +50,7 @@ func Store(r *web.Request) *web.Response {
 		if err != nil {
 			return web.Fail(err)
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		image, err = readImage(file)
 		if err != nil {
 			return web.Invalid("image", "Use a valid JPEG or PNG up to 5 MiB and 16 megapixels.")
@@ -77,7 +77,7 @@ func Store(r *web.Request) *web.Response {
 	})
 }
 
-var errPage = errors.New("Choose a readable page from this series.")
+var errPage = errors.New("choose a readable page from this series")
 
 func Destroy(r *web.Request) *web.Response {
 	id, err := r.PathInt("series")

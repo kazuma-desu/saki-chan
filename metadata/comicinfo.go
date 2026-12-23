@@ -93,7 +93,7 @@ func readSidecar(rootPath, dir string) (Details, error) {
 	if err != nil {
 		return Details{}, err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	name := filepath.Join(dir, "ComicInfo.xml")
 	info, err := root.Lstat(name)
 	if err != nil {
@@ -106,7 +106,7 @@ func readSidecar(rootPath, dir string) (Details, error) {
 	if err != nil {
 		return Details{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(info, opened) {
 		return Details{}, ErrLookup

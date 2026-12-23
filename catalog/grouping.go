@@ -12,8 +12,8 @@ import (
 	"app/models"
 )
 
-var ErrSelection = errors.New("Select distinct, existing entries and try again.")
-var ErrMergeConflict = errors.New("Both series have custom covers or incompatible metadata. Resolve the conflict before merging.")
+var ErrSelection = errors.New("select distinct, existing entries and try again")
+var ErrMergeConflict = errors.New("both series have custom covers or incompatible metadata. resolve the conflict before merging")
 
 func lockSeries(ctx context.Context, ids []int64) error {
 	found, err := db.Select[int64](ctx, "select id from series where id in (?) order by id for update", db.In(ids))
