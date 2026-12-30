@@ -15,11 +15,57 @@ import (
 )
 
 func TestFirstRunShowsTheAdminStep(t *testing.T) {
-	client := tests.New(t)
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_NAME": "Other name"}))
 
 	client.Get("/").AssertRedirect("/login")
 	client.Get("/login").AssertRedirectToRoute("onboarding.show")
-	client.Get("/onboarding").AssertOK().AssertInertia("Onboarding").AssertProp("step", "admin")
+	client.Get("/onboarding").AssertOK().AssertInertia("Onboarding").
+		AssertProp("step", "admin").AssertProp("name", "saki-chan")
+}
+
+func TestOnboardingRedirectsKeepHTTPSBehindATrustedProxy(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_URL":         "https://saki.example",
+		"TRUSTED_PROXIES": "10.0.0.2",
+	}))
+	proxied := client.WithIP("10.0.0.2").WithHeader("X-Forwarded-Proto", "https").WithoutRedirects()
+
+	proxied.WithIP("10.0.0.3").Get("http://saki.example/").
+		AssertHeader("Location", "http://saki.example/login")
+	proxied.Post("http://saki.example/onboarding", url.Values{
+		"name":                  {"Ren"},
+		"email":                 {"ren@example.com"},
+		"password":              {tests.AdminPassword},
+		"password_confirmation": {tests.AdminPassword},
+	}).AssertHeader("Location", "https://saki.example/onboarding").AssertAuthenticated()
+
+	proxied.Get("http://saki.example/onboarding").AssertProp("step", "libraries")
+	proxied.Get("http://saki.example/onboarding?step=providers").AssertProp("step", "providers")
+	proxied.Post("http://saki.example/onboarding/completion", nil).
+		AssertHeader("Location", "https://saki.example")
+	proxied.Get("http://saki.example/").AssertOK()
+}
+
+func TestGuestsCannotContinueOnboardingAfterAdminCreation(t *testing.T) {
+	client := tests.New(t)
+	createUnonboardedAdmin(t, client)
+
+	client.Get("/onboarding?step=providers").AssertRedirectToRoute("login")
+	client.Post("/libraries", url.Values{"name": {"Manga"}, "path": {t.TempDir()}}).
+		AssertRedirectToRoute("login")
+	client.Put("/providers/mangaupdates", url.Values{"enabled": {"true"}}).
+		AssertRedirectToRoute("login")
+	client.Post("/onboarding/completion", nil).AssertRedirectToRoute("login")
+
+	client.AssertDatabaseCount("libraries", 0)
+	client.AssertDatabaseCount("provider_credentials", 0)
+	settings, err := models.Settings(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Onboarded() {
+		t.Fatal("guest request completed onboarding")
+	}
 }
 
 func TestTheWizardCreatesTheAdminAndSignsIn(t *testing.T) {

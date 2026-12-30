@@ -10,6 +10,7 @@ x-saki: &saki
         DATABASE_URL: postgres://saki:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}@db:5432/saki?sslmode=disable
         APP_KEY: ${APP_KEY:?set APP_KEY in deploy/.env}
         APP_URL: ${APP_URL:-http://localhost:8000}
+        TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
         LOG_CHANNEL: stderr
         BROADCAST_CONNECTION: discard
     volumes:
